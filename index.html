@@ -1092,65 +1092,29 @@ function clusterPoints(pts) {
 }
 // Pone nombre por votación: se consulta el nombre de varios puntos del grupo y gana el más frecuente,
 // para que un pueblo vecino (p. ej. en el centro de la caja) no le gane a la ciudad principal.
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Nombres de ciudades: primero BigDataCloud y, si responde con error, OpenStreetMap (Nominatim) como respaldo.
-// Un error 400/401/402/403 no se arregla reintentando: ese servicio se deja de usar el resto de la sesión.
-let bdcCaido = false, nomUltimo = 0;
-async function geoBigData(p) {
-  for (let i = 0; i < 3 && !bdcCaido; i++) {
-    try {
-      const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${p[0]}&longitude=${p[1]}&localityLanguage=es`);
-      if (r.ok) { const j = await r.json(); return { ciudad: j.city || j.locality || j.principalSubdivision || '', pais: j.countryName || '' }; }
-      log('BigDataCloud respondió HTTP ' + r.status);
-      if (r.status !== 429 && r.status < 500) { bdcCaido = true; break; }
-    } catch (e) { log('BigDataCloud: ' + e.message); }
-    await sleep(800 * (i + 1));
-  }
-  return null;
-}
-async function geoNominatim(p) {
-  const espera = nomUltimo + 1100 - Date.now(); if (espera > 0) await sleep(espera);   // la política de Nominatim pide 1 consulta por segundo
-  nomUltimo = Date.now();
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=es&lat=${p[0]}&lon=${p[1]}`);
-    if (!r.ok) { log('Nominatim respondió HTTP ' + r.status); return null; }
-    const j = await r.json(), a = j.address || {};
-    return { ciudad: a.city || a.town || a.municipality || a.village || a.county || a.state || '', pais: a.country || '' };
-  } catch (e) { log('Nominatim: ' + e.message); return null; }
-}
-async function geoNombre(p) { return (await geoBigData(p)) || (await geoNominatim(p)); }
 async function nameCity(c) {
   const votos = new Map(); let pais = '';
-  const pts = [c.centro, ...c.muestras].slice(0, bdcCaido ? 3 : 6);   // con el respaldo (1 consulta/s) se usan menos puntos
-  for (let idx = 0; idx < pts.length; idx++) {
-    const g = await geoNombre(pts[idx]);
-    if (g && g.ciudad) { if (!pais && g.pais) pais = g.pais; votos.set(g.ciudad, (votos.get(g.ciudad) || 0) + (idx === 0 ? 1.5 : 1)); }
-    if (!bdcCaido) await sleep(150);
-  }
+  const pts = [c.centro, ...c.muestras];
+  await Promise.all(pts.map(async (p, idx) => {
+    try {
+      const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${p[0]}&longitude=${p[1]}&localityLanguage=es`);
+      const j = await r.json();
+      const city = j.city || j.locality || j.principalSubdivision;
+      if (!pais && j.countryName) pais = j.countryName;
+      if (city) votos.set(city, (votos.get(city) || 0) + (idx === 0 ? 1.5 : 1));
+    } catch (_) {}
+  }));
   const top = [...votos.entries()].sort((a, b) => b[1] - a[1])[0];
   if (top) return { pais: pais || '', ciudad: top[0] };
-  return { pais: '', ciudad: `Zona ${c.centro[0].toFixed(2)}, ${c.centro[1].toFixed(2)}`, sinNombre: true };
-}
-// Ciudades precargadas a mano en config.js → ciudadesFijas: ya traen su nombre, así que no se consulta nada.
-// radio (en grados, 0.25 ≈ 28 km) define su caja; los levantamientos detectados dentro de esa caja no se vuelven a nombrar.
-const FIJAS = (CFG.ciudadesFijas || []).filter((c) => c && c.ciudad && Array.isArray(c.centro)).map((c) => {
-  const r = Number(c.radio) || 0.25, [la, lo] = c.centro;
-  return { centro: [la, lo], bounds: [lo - r, la - r, lo + r, la + r], n: 0, fija: true, pais: c.pais || '', ciudad: c.ciudad, nombre: c.pais ? `${c.pais}, ${c.ciudad}` : c.ciudad };
-});
-const enFija = (c) => FIJAS.some((f) => c.centro[1] >= f.bounds[0] && c.centro[1] <= f.bounds[2] && c.centro[0] >= f.bounds[1] && c.centro[0] <= f.bounds[3]);
-function publicarCiudades(detectadas) {
-  CITIES.length = 0;
-  CITIES.push(...[...FIJAS, ...detectadas.filter((c) => !enFija(c))].sort((a, b2) => (a.pais || '\uffff').localeCompare(b2.pais || '\uffff', 'es') || a.ciudad.localeCompare(b2.ciudad, 'es')));
-  renderCities();
+  return { pais: '', ciudad: `Zona ${c.centro[0].toFixed(2)}, ${c.centro[1].toFixed(2)}` };
 }
 async function scanCities() {
   const det = CFG.deteccionCiudades || {};
-  if (det.activa === false) { publicarCiudades([]); $('citySel').disabled = false; return; }
-  publicarCiudades([]);   // las precargadas aparecen de inmediato, mientras se detectan las demás
+  if (det.activa === false) { $('citySel').disabled = false; return; }
   const sig = USERS.map((u) => u.id).join(',') + '|' + ORGS.map((o) => o.id).join(',');
   try {
     const c = JSON.parse(localStorage.getItem(CITY_KEY) || 'null');
-    if (c && c.sig === sig && Date.now() - c.t < 7 * 864e5 && !c.cities.some((x) => x.sinNombre || /^Zona /.test(x.ciudad || ''))) { publicarCiudades(c.cities); return; }
+    if (c && c.sig === sig && Date.now() - c.t < 7 * 864e5) { CITIES.push(...c.cities); renderCities(); return; }
   } catch (_) {}
   const Z = 6, b = det.limites || [-118.5, -56, -34, 33], tiles = [];
   for (let x = lonToTile(b[0], Z); x <= lonToTile(b[2], Z); x++) for (let y = latToTile(b[3], Z); y <= latToTile(b[1], Z); y++) tiles.push([x, y]);
@@ -1174,18 +1138,18 @@ async function scanCities() {
   };
   await Promise.all(Array.from({ length: 3 }, worker));
   const hb = (c) => HOME.centro[1] >= c.bounds[0] - 0.15 && HOME.centro[1] <= c.bounds[2] + 0.15 && HOME.centro[0] >= c.bounds[1] - 0.15 && HOME.centro[0] <= c.bounds[3] + 0.15;
-  const clusters = clusterPoints(pts).filter((c) => !hb(c) && !enFija(c)).sort((a, b2) => b2.n - a.n).slice(0, 40);
+  const clusters = clusterPoints(pts).filter((c) => !hb(c)).sort((a, b2) => b2.n - a.n).slice(0, 40);
   const byName = new Map();
   for (const c of clusters) {
     const nm = await nameCity(c);
-    c.pais = nm.pais; c.ciudad = nm.ciudad; c.sinNombre = !!nm.sinNombre; c.nombre = nm.pais ? `${nm.pais}, ${nm.ciudad}` : nm.ciudad;
+    c.pais = nm.pais; c.ciudad = nm.ciudad; c.nombre = nm.pais ? `${nm.pais}, ${nm.ciudad}` : nm.ciudad;
     delete c.muestras;
     const prev = byName.get(c.nombre);
     if (!prev || c.n > prev.n) byName.set(c.nombre, c);
   }
-  const detectadas = [...byName.values()];
-  if (!detectadas.some((x) => x.sinNombre)) { try { localStorage.setItem(CITY_KEY, JSON.stringify({ t: Date.now(), sig, cities: detectadas })); } catch (_) {} }   // si algún nombre falló, no se guarda: se reintenta en la próxima visita
-  publicarCiudades(detectadas);
+  CITIES.push(...[...byName.values()].sort((a, b2) => (a.pais || '\uffff').localeCompare(b2.pais || '\uffff', 'es') || a.ciudad.localeCompare(b2.ciudad, 'es')));
+  try { localStorage.setItem(CITY_KEY, JSON.stringify({ t: Date.now(), sig, cities: CITIES })); } catch (_) {}
+  renderCities();
   $('cityNote').textContent = CITIES.length ? '' : 'No se detectaron otras ciudades con levantamientos.';
 }
 
