@@ -1,0 +1,2215 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ciclovisor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.css">
+<style>
+/* Concepto: panel lateral de resumen + mapa; al elegir un mapeo, la zona del mapa se divide: visor oficial de Mapillary (MapillaryJS) + mapa como minimapa con el punto que sigue el recorrido. Verde ciclovía como único acento. */
+:root {
+  --bg: #f5f6f4;
+  --panel: #ffffff;
+  --fg: #1b1f1d;
+  --muted: #5d6762;
+  --line: #dde1de;
+  --accent: #1c8a5a;
+  --accent-fg: #ffffff;
+  --accent-soft: #e3f3ea;
+  --warn: #a35a00;
+  --warn-soft: #fdf0dc;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "Space Grotesk", "Inter", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121513; --panel: #1a1e1c; --fg: #e8ece9; --muted: #9aa5a0; --line: #2c3430;
+    --accent: #3cc88a; --accent-fg: #07130d; --accent-soft: #19332a; --warn: #f0b45c; --warn-soft: #3a2c14;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121513; --panel: #1a1e1c; --fg: #e8ece9; --muted: #9aa5a0; --line: #2c3430;
+  --accent: #3cc88a; --accent-fg: #07130d; --accent-soft: #19332a; --warn: #f0b45c; --warn-soft: #3a2c14;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font-body); }
+.app { display: grid; grid-template-columns: 400px minmax(0, 1fr); height: 100%; }
+.panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 32px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.mapwrap { position: relative; min-width: 0; height: 100%; --iw: min(38%, 440px); --ih: min(42%, 330px); }
+#map { position: absolute; inset: 0; background: var(--bg); }
+h1 { font: 700 20px/1.2 var(--font-head); margin: 0; letter-spacing: -.01em; }
+header { text-align: center; }
+header h1 { text-transform: uppercase; letter-spacing: .06em; }
+header .sub { text-align: center; }
+.logo { display: flex; align-items: center; justify-content: center; min-height: 120px; margin-bottom: 10px; }
+.logo img { display: block; max-width: 100%; height: auto; object-fit: contain; }
+.logo:not(.con-img) { min-height: 90px; }
+.logo.con-img { min-height: 0; }                 /* con imagen: sin altura mínima, para que no sobre espacio arriba */
+.panel.con-logo { padding-top: 0; }              /* con imagen: la imagen queda pegada al borde superior del panel */
+.modal { position: fixed; inset: 0; z-index: 5000; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .55); }
+.modal.open { display: flex; }
+.modal-box { position: relative; width: min(560px, 100%); max-height: 85vh; overflow-y: auto; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px 24px; box-shadow: 0 10px 40px rgba(0, 0, 0, .45); }
+.modal-box h2 { font: 700 18px/1.25 var(--font-head); text-transform: none; letter-spacing: 0; color: var(--fg); margin: 0 30px 12px 0; }
+.modal-box p { margin: 0 0 10px; }
+.modal-box h3 { font: 700 15px/1.3 var(--font-head); text-transform: none; letter-spacing: 0; color: var(--fg); margin: 18px 0 8px; }
+.modal-box ul { margin: 0 0 10px; padding-left: 20px; }
+.modal-box li { margin: 0 0 5px; }
+.modal-box a { color: var(--accent); text-decoration: underline; }
+.modal-x { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; padding: 0; line-height: 1; }
+footer .red { font-weight: 700; text-decoration: underline; cursor: pointer; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--accent); border-radius: 8px; overflow: hidden; }
+.tab { border: 0; border-radius: 0; background: var(--panel); color: var(--fg); padding: 9px 8px; font-weight: 600; }
+.tab:not(.active):hover { background: var(--accent-soft); }
+.tab.active { background: var(--accent); color: var(--accent-fg); }
+.panel[data-tab="video"] > [data-pane="eval"], .panel[data-tab="eval"] > [data-pane="video"] { display: none; }
+button.block { width: 100%; }
+.btn2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn2 button { width: 100%; }
+tfoot td { border-top: 2px solid var(--line); font-weight: 700; }
+.panel > * { flex-shrink: 0; }
+.pintando, .pintando .leaflet-grab, .pintando .leaflet-dragging .leaflet-grab, .pintando .leaflet-interactive { cursor: copy !important; }
+h2 { font: 700 12px/1 var(--font-head); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
+.sub { color: var(--muted); margin: 4px 0 0; white-space: pre-line; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+input[type=text], input[type=date], select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; min-width: 0; }
+input:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 7px 12px; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.status { padding: 9px 11px; border-radius: 6px; background: var(--accent-soft); font-size: 13px; }
+.status.warn { background: var(--warn-soft); color: var(--warn); }
+.bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 8px; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.cards { display: flex; flex-direction: column; gap: 8px; }
+.kpi { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--accent-soft); border-color: transparent; }
+.kpi b { display: block; font: 700 30px/1.1 var(--font-head); font-variant-numeric: tabular-nums; color: var(--accent); }
+.kpi span { color: var(--muted); font-size: 12px; }
+.kpi .t { display: block; color: var(--fg); font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+.legend { display: flex; flex-direction: column; gap: 5px; }
+.legend div { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex: none; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 6px; }
+td { padding: 6px; border-top: 1px solid var(--line); }
+td.num, th.num { text-align: right; }
+.tablewrap { overflow-x: auto; }
+.log { font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); max-height: 320px; overflow: auto; white-space: pre-wrap; }
+.cortando, .cortando .leaflet-grab, .cortando .leaflet-dragging .leaflet-grab, .cortando .leaflet-interactive { cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='%23111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='6' cy='6' r='3' fill='white'/><circle cx='6' cy='18' r='3' fill='white'/><path d='M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12'/></svg>") 16 16, crosshair !important; }
+.admin { border: 1px dashed var(--accent); border-radius: 8px; padding: 12px; }
+.leaflet-tooltip { font: 12px var(--font-body); }
+footer { color: var(--muted); font-size: 11px; }
+footer a { color: inherit; }
+.kpi .stale { display: block; color: var(--warn); margin-top: 4px; }
+#admSel td:first-child { color: var(--muted); padding-right: 10px; white-space: nowrap; }
+
+/* visor de imágenes (MapillaryJS): ocupa todo el espacio y el mapa pasa a un recuadro; el botón de intercambio los invierte */
+#viewer { position: absolute; inset: 0; display: none; background: #000; }
+.mapwrap.split #viewer { display: block; }
+#mly { position: absolute; inset: 0; background: #000; }
+/* el panel pequeño queda en el recuadro inferior izquierdo */
+.mapwrap.viewer-big #map, .mapwrap.map-big #viewer { inset: auto; left: 12px; bottom: 12px; width: var(--iw); height: var(--ih); z-index: 1100; border: 2px solid var(--panel); border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .45); overflow: hidden; }
+.mapwrap.viewer-big .leaflet-top { display: none; }
+.insetBtn { position: absolute; z-index: 1200; display: none; width: 34px; height: 34px; padding: 0; font-size: 16px; line-height: 1; border-radius: 8px; box-shadow: 0 1px 6px rgba(0, 0, 0, .4); bottom: calc(12px + var(--ih) - 42px); }
+.mapwrap.split .insetBtn { display: block; }
+#btnClose { left: 20px; }
+#btnSwap { left: calc(12px + var(--iw) - 42px); }
+#btnTT { left: calc(12px + var(--iw) - 84px); }
+.linetip { font-weight: 600; }
+
+/* punto de posición sobre el mapa (estilo Mapillary: punto + cono de dirección) */
+.pos { background: none; border: 0; }
+.pos .cone {
+  position: absolute; inset: 0; transform-origin: 50% 50%;
+  background: conic-gradient(from -32deg at 50% 50%, rgba(123, 44, 191, .8) 0 64deg, transparent 64deg);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 0, transparent 9px, #000 11px, transparent 28px);
+  mask-image: radial-gradient(circle at center, transparent 0, transparent 9px, #000 11px, transparent 28px);
+}
+.pos .dot { position: absolute; left: 20px; top: 20px; width: 16px; height: 16px; border-radius: 50%; background: #7b2cbf; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 1px 4px rgba(0, 0, 0, .4); }
+
+.checks { display: flex; flex-direction: column; gap: 6px; }
+.checks label { display: flex; align-items: center; gap: 8px; }
+
+/* evaluación de calles */
+.agebar { height: 10px; border-radius: 5px; }
+.agelbl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.sw.dash { background: transparent !important; border: 2px dashed currentColor; }
+.evrow { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.evtbl td { padding: 4px 6px; vertical-align: top; }
+.evtbl td.org { width: 34px; text-align: center; cursor: help; color: var(--muted); }
+.evbig { font: 700 20px/1.2 var(--font-head); }
+.evficha { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.evficha[hidden] { display: none; }
+.evcat { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.evctl { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--accent); padding-top: 8px; }
+.evctl label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.evctl label.chk { flex-direction: row; align-items: center; gap: 6px; color: var(--fg); font-size: 14px; }
+.evfs { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.evfs legend { font: 700 12px/1 var(--font-head); color: var(--muted); padding: 0 6px; }
+.evf { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.evf > .evrow { font-size: 13px; }
+.evf select { width: 100%; }
+.evf label.chk { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.evf .pts { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+kbd { font: 11px/1 ui-monospace, Menlo, Consolas, monospace; border: 1px solid currentColor; border-radius: 4px; padding: 1px 4px; opacity: .65; margin-left: 4px; white-space: nowrap; }
+.evactivo { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+details.evatajos { font-size: 12px; color: var(--muted); }
+details.evatajos summary { cursor: pointer; }
+details.evatajos .atg { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-top: 4px; }
+.evf.pend select { border-color: var(--warn); background: var(--warn-soft); }
+.evf button { align-self: flex-start; font-size: 12px; padding: 4px 8px; }
+#evalSummary tfoot tr.leyenda td { font-weight: normal; border-top: 0; }
+.ev-riesgo-ley { margin-right: 4px; }
+.evojo { border: 0; background: none; padding: 0 4px 0 0; margin: 0; cursor: pointer; vertical-align: middle; line-height: 0; color: inherit; }
+.evojo svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+tr.evoff td { opacity: .45; }
+tr.evoff td:first-child .evojo { opacity: 1; }
+.ev-riesgo { font-size: 18px; line-height: 24px; text-align: center; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.org { cursor: help; }
+
+/* ---- solo vista de administrador ---- */
+:root { --proc: #c99400; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --proc: #f5c518; } }
+:root[data-theme="dark"] { --proc: #f5c518; }
+.hint.proc, .log.proc, .proc > .hint { color: var(--proc); font-weight: 600; }
+.status.proc { background: #3a3210; color: #f5c518; font-weight: 600; }
+.admscroll { max-height: 214px; overflow-y: auto; }
+.admscroll thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.admscroll td { height: 36px; padding-top: 0; padding-bottom: 0; }
+.admscroll button { padding: 2px 8px; }
+#admSel button { width: 100%; }
+#evalAdmin button, #genBox button { width: 100%; }
+#evalAdmin .row > *, #genBox .row > * { width: 100%; }
+.evsug { display: flex; flex-direction: column; gap: 4px; }
+.evctl .evsug label.chk { font-size: 13px; }
+.tipflot { position: fixed; z-index: 9000; display: none; max-width: 340px; padding: 8px 10px; border-radius: 6px; background: var(--fg); color: var(--panel); font: 12px/1.4 var(--font-body); white-space: pre-line; box-shadow: 0 3px 12px rgba(0,0,0,.35); pointer-events: none; }
+@media (max-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55vh auto; height: auto; }
+  .mapwrap { order: -1; height: 55vh; --iw: 46%; --ih: 34%; }
+  .mapwrap.split { height: 88vh; }
+  .panel { border-right: none; border-top: 1px solid var(--line); overflow: visible; }
+  body, html { height: auto; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="panel" data-tab="video">
+    <header>
+      <div class="logo" id="logo"><img id="logoImg" alt="" hidden></div>
+      <h1 id="title">Ciclovisor</h1>
+      <p class="sub" id="subtitle"></p>
+    </header>
+
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" role="tab" id="tabVideo" data-tab="video" aria-selected="true">Video mapeos</button>
+      <button type="button" class="tab" role="tab" id="tabEval" data-tab="eval" aria-selected="false">Evaluación</button>
+    </div>
+
+    <div id="status" class="status" hidden></div>
+    <div class="bar" id="barWrap" hidden><i id="bar"></i></div>
+
+    <section data-pane="video">
+      <h2>Ciudad</h2>
+      <select id="citySel" style="width:100%"><option value="home">León, México</option></select>
+      <p class="hint" id="cityNote"></p>
+    </section>
+
+    <section data-pane="video">
+      <h2>Kilómetros mapeados</h2>
+      <div class="cards" id="cards"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary block" id="countBtn">Actualizar conteo</button>
+      </div>
+      <p class="hint" id="kmNote"></p>
+    </section>
+
+    <section data-pane="video">
+      <h2>Filtros</h2>
+      <div class="checks" id="filters"></div>
+      <div class="custom">
+        <h2 style="margin:12px 0 6px">Fecha personalizada</h2>
+        <div class="row">
+          <label>Desde <input type="date" id="cFrom"></label>
+          <label>Hasta <input type="date" id="cTo"></label>
+          <button id="cClear" type="button">Limpiar</button>
+        </div>
+        <p class="hint">Al usar fechas personalizadas se desactivan los filtros predefinidos, y al marcar uno de ellos se borran las fechas.</p>
+      </div>
+    </section>
+
+    <section id="evExpVid" data-pane="video">
+      <h2>Exportar lo que se ve en el mapa</h2>
+      <div class="btn2">
+        <button id="expCsv" type="button">Descargar CSV</button>
+        <button id="expGeo" type="button">Descargar GeoJSON</button>
+      </div>
+    </section>
+
+    <section id="evalBox" data-pane="eval">
+      <h2>Evaluación de ciclovías</h2>
+      <select id="evalSel" style="width:100%"></select>
+      <p class="hint" id="evalNote"></p>
+      <div class="legend" id="evalLegend" style="margin-top:8px"></div>
+      <div class="tablewrap" id="evalSummary" style="margin-top:10px"></div>
+      
+      <div class="evficha" id="evalFicha" hidden></div>
+      <div id="evalAdmin" class="admin" style="margin-top:12px" hidden>
+        <h2>Administración de la evaluación</h2>
+        <label class="chk" style="display:block"><input type="checkbox" id="evalEdad"> Colorear los tramos por antigüedad (rojo: el más reciente · azul: el más antiguo)</label>
+        <div class="row" style="margin-top:8px"><button id="evalExport">Descargar evaluacion.js</button><button id="evalUndoDel" disabled>Deshacer última eliminación</button><button id="evalClear">Descartar cambios locales</button></div>
+        <div class="row" style="margin-top:8px"><button id="evMlyProbar">Probar datos automáticos en tramos capturados</button></div>
+        <p class="hint" id="evMlyHint">Luminarias, biciestacionamientos y la velocidad (por señales) salen de Mapillary; los destinos cercanos, de OSM y DENUE. «Probar» compara lo que sugiere con lo capturado a mano (no modifica nada). El botón «Sugerir en el tramo seleccionado» aparece en la ficha al seleccionar un tramo y llena solo campos vacíos, como sugerencia por confirmar.</p>
+        <div id="evMlyOut"></div>
+        <p class="hint" id="evalAdmNote"></p>
+      </div>
+    </section>
+
+    <section id="evExpSec" data-pane="eval">
+      <h2>Exportar lo que se ve en el mapa</h2>
+      <div class="btn2">
+        <button id="expCsv2" type="button">Descargar CSV</button>
+        <button id="expGeo2" type="button">Descargar GeoJSON</button>
+      </div>
+    </section>
+
+    <section data-pane="eval">
+      <button id="metBtn" class="block" type="button">Metodología</button>
+    </section>
+
+    <section id="adminBox" class="admin" data-pane="video" hidden>
+      <h2>Administración de Videomapeos</h2>
+      <label class="row"><input type="checkbox" id="showAll"> Mostrar también a otros usuarios (descubrir)</label>
+      <div class="btn2" style="margin-top:8px"><button id="refreshBtn">Refrescar vista</button><button id="diagBtn">Diagnosticar</button></div>
+      <h2 style="margin-top:14px">Línea seleccionada</h2>
+      <div id="admSel" class="hint" style="margin:0 0 6px">Haz clic en una línea del mapa para ver su detalle.</div>
+      <p class="hint" id="admHint">Usuarios y organizaciones con levantamientos en la vista actual, por kilómetros. «Refrescar vista» vuelve a descargar los datos de esta área. Copia la línea que quieras y pégala en config.js.</p>
+      <div class="tablewrap admscroll"><table><thead><tr><th>Usuario</th><th>ID</th><th class="num">km</th><th></th></tr></thead><tbody id="admUsers"></tbody></table></div>
+      <div class="tablewrap admscroll" style="margin-top:10px"><table><thead><tr><th>Organización (ID)</th><th class="num">km</th><th></th></tr></thead><tbody id="admOrgs"></tbody></table></div>
+      <pre class="log" id="diag" hidden style="margin-top:10px"></pre>
+    </section>
+
+    <section id="genBox" class="admin" data-pane="video" hidden>
+      <h2>Generación de tramos para evaluación</h2>
+      <select id="evalZone" style="width:100%"></select>
+      <div class="row" style="margin-top:8px"><button class="primary" id="evalGen">Generar tramos</button></div>
+      <p class="hint" id="evalGenHint"></p>
+      <div class="row" style="margin-top:8px"><button id="evalExport2">Descargar evaluacion.js</button></div>
+      <p class="hint" id="evGenNote"></p>
+    </section>
+
+    <footer>
+      Página web y su contenido © 2026 <a href="#" id="redLink" class="red" role="button" aria-haspopup="dialog">Red de ciclistas urbanos independientes de León (ReCUIL)</a>, bajo licencia <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.es" target="_blank" rel="license noopener">CC BY-NC-SA 4.0</a>. Herramienta desarrollada con asistencia de inteligencia artificial (Claude, de Anthropic); la metodología, las evaluaciones y los datos son elaborados y revisados por ReCUIL.<br><br>
+      Datos de colaboradores de Mapillary (CC BY-SA 4.0). Datos de © OpenStreetMap contributors (ODbL) y del INEGI, a través del Directorio Estadístico Nacional de Unidades Económicas (DENUE). Mapas base: Esri, © OpenStreetMap contributors.<br><br>
+      La evaluación se basa en el «Manual para evaluar calles seguras para ciclistas», de Mapasin y Estrategia Misión Cero (1.ª edición, junio 2022), bajo licencia CC BY-NC-SA.<br>
+      <a href="#" id="verLink" class="red" role="button" aria-haspopup="dialog">Versión 1.0.0</a>
+    </footer>
+  </aside>
+
+  <div class="mapwrap" id="mapwrap">
+    <div id="map" role="application" aria-label="Mapa de levantamientos"></div>
+    <div id="viewer" role="dialog" aria-label="Imágenes del levantamiento">
+      <div id="mly"></div>
+    </div>
+    <button class="insetBtn" id="btnClose" type="button" title="Cerrar y volver al mapa" aria-label="Cerrar y volver al mapa">✕</button>
+    <button class="insetBtn" id="btnSwap" type="button" title="Intercambiar mapa y visor" aria-label="Intercambiar mapa y visor">⇄</button>
+    <button class="insetBtn" id="btnTT" type="button" title="Herramienta para comparar levantamientos en el mismo sitio" aria-label="Herramienta para comparar levantamientos en el mismo sitio">🕒</button>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="evaluador.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.js"></script>
+<script>
+const CFG = window.VISOR_CONFIG || {};
+const ADMIN = new URLSearchParams(location.search).has('admin');
+if (ADMIN) document.body.classList.add('adm');   // los estilos y ayudas nuevas son solo de la vista de administrador
+const CONFIG = {
+  TOKEN: CFG.token || '',
+  API: 'https://graph.mapillary.com',
+  TILES: 'https://tiles.mapillary.com/maps/vtp/mly1_public/2',
+  TILE_Z: 12,
+  MAX_TILES: 48,
+  MAX_NAMES: 200,
+  CONCURRENCY: 4,
+  DEDUP_CELL_M: 12,   // tolerancia (m) para considerar que dos líneas son la misma al contar km
+  SAMPLE_M: 4         // separación (m) de las muestras con que se mide cada línea
+};
+const PALETTE = ['#2a6fdb', '#e0501b', '#17a37a', '#9b4dca', '#c99400', '#d6336c', '#0b8aa6', '#7a8a2a'];
+const OTHER_COLOR = '#8a948f';
+const STORE_KEY = 'visor-ciclovias-nombres-v1';
+
+const USERS = (CFG.usuarios || []).map((u, i) => ({ nombre: String(u.nombre), id: String(u.id || '').trim(), i }));
+const ORGS = (CFG.organizaciones || []).map((o, i) => ({ nombre: String(o.nombre), id: String(o.id || '').trim(), i }));
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 1) => n.toLocaleString('es-MX', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' });
+
+// ---------- estado ----------
+const S = {
+  names: new Map(),    // creator_id -> usuario (caché en el navegador)
+  nameFail: new Set(),
+  seqs: new Map(),
+  loaded: new Set(),
+  tileContrib: new Map(),   // tile -> aportes por secuencia (para poder recargar un tile)
+  ctx: null
+};
+let COUNT = { km: null, n: 0, filtros: '', stale: false, big: false };
+try {
+  const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+  if (raw) S.names = new Map(Object.entries(raw));
+} catch (_) {}
+const saveNames = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(S.names))); } catch (_) {} };
+function log(msg) { const el = $('diag'); if (ADMIN) { el.hidden = false; el.textContent += msg + '\n'; } }
+function setStatus(msg, warn, proc) {
+  const el = $('status');
+  if (!msg) { el.hidden = true; return; }
+  el.hidden = false; el.textContent = msg; el.classList.toggle('warn', !!warn); el.classList.toggle('proc', !!proc && ADMIN);   // proc: texto de proceso (amarillo, solo administrador)
+}
+
+// ---------- identificación de usuarios y organizaciones ----------
+let nameIdx = null, nameIdxSize = -1;
+function userId(u) {
+  if (u.id) return u.id;
+  if (!nameIdx || nameIdxSize !== S.names.size) {
+    nameIdx = new Map(); nameIdxSize = S.names.size;
+    for (const [cid, name] of S.names) nameIdx.set(name.toLowerCase(), cid);
+  }
+  return nameIdx.get(u.nombre.toLowerCase()) || '';
+}
+function matchUser(s) { for (const u of USERS) { const id = userId(u); if (id && id === s.creator) return u; } return null; }
+function matchOrg(s) { return s.org ? (ORGS.find((o) => o.id && o.id === s.org) || null) : null; }
+const inScope = (s) => !!(matchUser(s) || matchOrg(s));
+const userName = (s) => { const u = matchUser(s); return u ? u.nombre : (S.names.get(s.creator) || ('ID ' + s.creator)); };
+const GREEN = '#05CB63';   // verde de las secuencias de Mapillary
+const colorOf = (s) => (inScope(s) ? GREEN : OTHER_COLOR);
+// Filtros predefinidos (config.js → filtros): rangos de fechas que se activan desde el panel.
+const FILT = (CFG.filtros || []).map((f, i) => ({ i, titulo: String(f.titulo || ('Filtro ' + (i + 1))), desde: f.desde || '', hasta: f.hasta || '', on: f.activo !== false }));
+const CUSTOM = { from: '', to: '' };   // filtro de fecha personalizado: si tiene algo, reemplaza a los predefinidos
+const customOn = () => !!(CUSTOM.from || CUSTOM.to);
+const passFilters = (s) => customOn() ? (s.t0 >= startOfDay(CUSTOM.from) && s.t0 <= endOfDay(CUSTOM.to)) : (!FILT.length || FILT.some((f) => f.on && s.t0 >= startOfDay(f.desde) && s.t0 <= endOfDay(f.hasta)));
+const startOfDay = (d) => d ? new Date(d + 'T00:00:00').getTime() : -Infinity;
+const endOfDay = (d) => d ? new Date(d + 'T23:59:59').getTime() : Infinity;
+
+// ---------- mapa ----------
+const mapCfg = CFG.mapa || {};
+const map = L.map('map', { preferCanvas: true }).setView(mapCfg.centro || [21.1074, -101.7159], mapCfg.zoom || 12);
+const esri = (name, native) => L.tileLayer(
+  `https://server.arcgisonline.com/ArcGIS/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,
+  { maxZoom: 19, maxNativeZoom: native, attribution: 'Tiles © Esri' });
+const bases = {
+  'Calles (Esri)': esri('World_Street_Map', 19),
+  'Gris claro (Esri)': esri('Canvas/World_Light_Gray_Base', 16),
+  'Satélite (Esri)': esri('World_Imagery', 19),
+  'OpenStreetMap (solo si el visor está publicado en la web)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' })
+};
+bases['Calles (Esri)'].addTo(map);
+L.control.layers(bases, null, { position: 'topright' }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const hlLayer = L.layerGroup().addTo(map);   // secuencia resaltada mientras se ve el video
+const canvas = L.canvas({ padding: 0.3, tolerance: 6 });   // tolerance: píxeles extra para acertar a las líneas con el clic
+
+// ---------- lector de tiles vectoriales (formato MVT) ----------
+function varint(r) {
+  let res = 0, mul = 1, b;
+  do { b = r.buf[r.pos++]; res += (b & 0x7f) * mul; mul *= 128; } while (b & 0x80);
+  return res;
+}
+function skip(r, w) {
+  if (w === 0) varint(r);
+  else if (w === 2) { const l = varint(r); r.pos += l; }
+  else if (w === 1) r.pos += 8;
+  else if (w === 5) r.pos += 4;
+  else throw new Error('Formato de tile no reconocido');
+}
+// Para IDs mayores a 2^53 (p. ej. image_id) devuelve texto exacto en vez de un número impreciso.
+function varintId(r) {
+  const st = r.pos; let res = 0, mul = 1, b;
+  do { b = r.buf[r.pos++]; res += (b & 0x7f) * mul; mul *= 128; } while (b & 0x80);
+  if (res <= Number.MAX_SAFE_INTEGER) return res;
+  r.pos = st; let big = 0n, sh = 0n;
+  do { b = r.buf[r.pos++]; big |= BigInt(b & 0x7f) << sh; sh += 7n; } while (b & 0x80);
+  return big.toString();
+}
+const unzig = (n) => (n >>> 1) ^ -(n & 1);
+const utf8 = new TextDecoder();
+function decodeValue(buf, st, en) {
+  const r = { buf, pos: st }; let v = null;
+  while (r.pos < en) {
+    const tag = varint(r), f = tag >>> 3, w = tag & 7;
+    if (f === 1) { const l = varint(r); v = utf8.decode(buf.subarray(r.pos, r.pos + l)); r.pos += l; }
+    else if (f === 2) { v = new DataView(buf.buffer, buf.byteOffset + r.pos, 4).getFloat32(0, true); r.pos += 4; }
+    else if (f === 3) { v = new DataView(buf.buffer, buf.byteOffset + r.pos, 8).getFloat64(0, true); r.pos += 8; }
+    else if (f === 4 || f === 5) v = varintId(r);
+    else if (f === 6) { const n = varint(r); v = (n % 2 ? -(n + 1) / 2 : n / 2); }
+    else if (f === 7) v = !!varint(r);
+    else skip(r, w);
+  }
+  return v;
+}
+function decodeGeom(buf, st, en) {
+  const lines = []; let cur = null, x = 0, y = 0; const r = { buf, pos: st };
+  while (r.pos < en) {
+    const ci = varint(r), cmd = ci & 7, cnt = ci >>> 3;
+    if (cmd === 1) { for (let i = 0; i < cnt; i++) { x += unzig(varint(r)); y += unzig(varint(r)); cur = [[x, y]]; lines.push(cur); } }
+    else if (cmd === 2) { for (let i = 0; i < cnt; i++) { x += unzig(varint(r)); y += unzig(varint(r)); if (cur) cur.push([x, y]); } }
+  }
+  return lines;
+}
+function decodeTile(buf) {
+  const out = { layers: [], features: [], images: [] };
+  const r = { buf, pos: 0 };
+  while (r.pos < buf.length) {
+    const tag = varint(r), f = tag >>> 3, w = tag & 7;
+    if (f !== 3 || w !== 2) { skip(r, w); continue; }
+    const len = varint(r), st = r.pos, en = st + len; r.pos = en;
+    const lr = { buf, pos: st }; let name = '', extent = 4096, nFeat = 0;
+    const keys = [], valRanges = [], feats = [];
+    while (lr.pos < en) {
+      const t = varint(lr), lf = t >>> 3, lw = t & 7;
+      if (lw !== 2 && lw !== 0) { skip(lr, lw); continue; }
+      if (lw === 0) { const v = varint(lr); if (lf === 5) extent = v; continue; }
+      const l = varint(lr), s = lr.pos; lr.pos = s + l;
+      if (lf === 1) name = utf8.decode(buf.subarray(s, s + l));
+      else if (lf === 2) { nFeat++; feats.push([s, s + l]); }
+      else if (lf === 3) keys.push(utf8.decode(buf.subarray(s, s + l)));
+      else if (lf === 4) valRanges.push([s, s + l]);
+    }
+    out.layers.push({ name, n: nFeat });
+    if (name !== 'sequence' && name !== 'image') continue;
+    const values = valRanges.map(([s, e2]) => decodeValue(buf, s, e2));
+    for (const [s, e2] of feats) {
+      const fr = { buf, pos: s }; let type = 0, tags = [], geom = null;
+      while (fr.pos < e2) {
+        const t = varint(fr), ff = t >>> 3, fw = t & 7;
+        if (ff === 3 && fw === 0) type = varint(fr);
+        else if (ff === 2 && fw === 2) { const l = varint(fr), pe = fr.pos + l; while (fr.pos < pe) tags.push(varint(fr)); }
+        else if (ff === 4 && fw === 2) { const l = varint(fr); geom = [fr.pos, fr.pos + l]; fr.pos += l; }
+        else skip(fr, fw);
+      }
+      if (!geom || (name === 'sequence' ? type !== 2 : type !== 1)) continue;
+      const props = {};
+      for (let i = 0; i + 1 < tags.length; i += 2) props[keys[tags[i]]] = values[tags[i + 1]];
+      (name === 'sequence' ? out.features : out.images).push({ props, lines: decodeGeom(buf, geom[0], geom[1]), extent });
+    }
+  }
+  return out;
+}
+
+// ---------- geometría ----------
+function haversine(a, b) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * r, dLng = (b[1] - a[1]) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function tilePointToLatLng(px, py, extent, z, x, y) {
+  const n = 2 ** z;
+  return [Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + py / extent) / n))) * 180 / Math.PI, (x + px / extent) / n * 360 - 180];
+}
+// Solo cuenta (y dibuja) los segmentos cuyo punto medio cae dentro del tile, para no duplicar el margen entre tiles vecinos.
+function clipLine(line, extent, z, tx, ty) {
+  const pieces = []; let cur = null, meters = 0;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i];
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (mx >= 0 && mx < extent && my >= 0 && my < extent) {
+      const pa = tilePointToLatLng(a[0], a[1], extent, z, tx, ty), pb = tilePointToLatLng(b[0], b[1], extent, z, tx, ty);
+      if (!cur) { cur = [pa]; pieces.push(cur); }
+      cur.push(pb); meters += haversine(pa, pb);
+    } else cur = null;
+  }
+  return { pieces, meters };
+}
+const lonToTile = (lng, z) => Math.min(2 ** z - 1, Math.max(0, Math.floor((lng + 180) / 360 * 2 ** z)));
+const latToTile = (lat, z) => { const r = lat * Math.PI / 180; return Math.min(2 ** z - 1, Math.max(0, Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z))); };
+function tilesFor(b) { // b = [oeste, sur, este, norte]
+  const z = CONFIG.TILE_Z, out = [];
+  for (let x = lonToTile(b[0], z); x <= lonToTile(b[2], z); x++) for (let y = latToTile(b[3], z); y <= latToTile(b[1], z); y++) out.push([x, y]);
+  return out;
+}
+
+// ---------- carga automática ----------
+async function fetchTile(z, x, y, ctx) {
+  const res = await fetch(`${CONFIG.TILES}/${z}/${x}/${y}?access_token=${encodeURIComponent(CONFIG.TOKEN)}`, { signal: ctx.signal });
+  if (res.status === 404 || res.status === 204) return { features: [] };
+  if (!res.ok) throw new Error(`Tile ${z}/${x}/${y}: HTTP ${res.status}`);
+  return decodeTile(new Uint8Array(await res.arrayBuffer()));
+}
+function addTile(tile, z, x, y) {
+  const contrib = [];
+  for (const f of tile.features) {
+    const p = f.props, id = String(p.id);
+    if (!id || p.creator_id == null) continue;
+    let s = S.seqs.get(id);
+    if (!s) { s = { id, creator: String(p.creator_id), org: p.organization_id != null ? String(p.organization_id) : '', t0: Number(p.captured_at) || 0, img: p.image_id != null ? String(p.image_id) : '', km: 0, parts: [] }; S.seqs.set(id, s); }
+    let km = 0; const pieces = [];
+    for (const line of f.lines) { const c = clipLine(line, f.extent, z, x, y); km += c.meters / 1000; pieces.push(...c.pieces); }
+    s.km += km; s.parts.push(...pieces);
+    contrib.push({ id, km, pieces });
+  }
+  S.tileContrib.set(`${x}/${y}`, contrib);
+}
+function removeTile(k) {
+  for (const c of S.tileContrib.get(k) || []) {
+    const s = S.seqs.get(c.id); if (!s) continue;
+    s.km = Math.max(0, s.km - c.km);
+    const gone = new Set(c.pieces); s.parts = s.parts.filter((p) => !gone.has(p));
+    if (!s.parts.length) S.seqs.delete(c.id);
+  }
+  S.tileContrib.delete(k); S.loaded.delete(k);
+}
+async function resolveNames(ctx) {
+  const missing = () => USERS.some((u) => !userId(u));
+  if (!missing() && !ADMIN) return;
+  const need = new Map();
+  for (const s of S.seqs.values()) {
+    if (S.names.has(s.creator) || S.nameFail.has(s.creator) || !s.img) continue;
+    const cur = need.get(s.creator);
+    if (!cur || s.km > cur.km) need.set(s.creator, { img: s.img, km: s.km });
+  }
+  const list = [...need.entries()].sort((a, b) => b[1].km - a[1].km).slice(0, CONFIG.MAX_NAMES);
+  let i = 0, done = 0;
+  const worker = async () => {
+    while (i < list.length && !ctx.signal.aborted && (ADMIN || missing())) {
+      const [cid, { img }] = list[i++];
+      try {
+        const res = await fetch(`${CONFIG.API}/${img}?fields=creator&access_token=${encodeURIComponent(CONFIG.TOKEN)}`, { signal: ctx.signal });
+        const j = await res.json();
+        const u = j && j.creator && j.creator.username;
+        if (u) S.names.set(cid, u); else { S.nameFail.add(cid); log(`Sin nombre para ${cid}: ${JSON.stringify(j).slice(0, 160)}`); }
+      } catch (e) { if (e.name !== 'AbortError') { S.nameFail.add(cid); log(`Nombre de ${cid}: ${e.message}`); } }
+      done++; setStatus(`Identificando usuarios… ${done}/${list.length}`, false, true);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  saveNames();
+}
+let chain = Promise.resolve();
+const requestLoad = (boundsList) => (chain = chain.then(() => loadTiles(boundsList)).catch((e) => { setStatus('Error al cargar: ' + e.message, true); }));
+async function loadTiles(boundsList) {
+  const want = new Map();
+  for (const b of boundsList) for (const [x, y] of tilesFor(b)) { const k = `${x}/${y}`; if (!S.loaded.has(k)) want.set(k, [x, y]); }
+  if (!want.size) return;
+  if (want.size > CONFIG.MAX_TILES) return setStatus('Acerca el mapa para cargar más levantamientos.', true);
+  const ctx = S.ctx = new AbortController();
+  const jobs = [...want.entries()]; let idx = 0, done = 0, errors = 0;
+  $('barWrap').hidden = false; $('bar').style.width = '0';
+  const z = CONFIG.TILE_Z;
+  const worker = async () => {
+    while (idx < jobs.length) {
+      const [k, [x, y]] = jobs[idx++];
+      try { addTile(await fetchTile(z, x, y, ctx), z, x, y); S.loaded.add(k); }
+      catch (e) { errors++; log(e.message); }
+      done++; $('bar').style.width = (done / jobs.length * 100) + '%';
+      setStatus(`Cargando levantamientos… ${done}/${jobs.length}`, false, true);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: CONFIG.CONCURRENCY }, worker));
+    await resolveNames(ctx);
+  } finally { $('barWrap').hidden = true; }
+  renderAll();
+  setStatus(errors ? `${errors} partes del mapa no se pudieron cargar. Mueve el mapa para reintentar.` : '', !!errors);
+}
+let moveTimer;
+map.on('moveend', () => {
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => { const b = map.getBounds(); requestLoad([[b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]).then(() => { if (ADMIN) renderAdmin(); }); }, 500);
+});
+map.on('moveend', () => markStale());
+
+// ---------- render del mapa y del panel ----------
+function mapSet() {
+  const all = [...S.seqs.values()];
+  if (ADMIN && $('showAll').checked) return all;
+  return all.filter((s) => passFilters(s) && inScope(s));
+}
+const lineTip = L.tooltip({ direction: 'top', offset: [0, -8], className: 'linetip' });
+function renderMap() {
+  map.closeTooltip(lineTip);
+  layer.clearLayers();
+  for (const s of mapSet()) {
+    const col = colorOf(s), mine = inScope(s);
+    const og = matchOrg(s), orgTxt = og ? og.nombre : (s.org ? 'Organización ' + s.org : '');
+    const tip = `${s.t0 ? fmtDate(s.t0) : 'Sin fecha'}<br>${fmt(s.km, 2)} km` + (orgTxt ? `<br>${esc(orgTxt)}` : '') + (ADMIN ? `<br>${esc(userName(s))}` : '');
+    for (const p of s.parts) {
+      const pl = L.polyline(p, { color: col, weight: mine ? 4 : 2, opacity: mine ? 0.9 : 0.55, renderer: canvas }).addTo(layer);
+      pl.on('mouseover', (e) => { lineTip.setContent(tip).setLatLng(e.latlng); map.openTooltip(lineTip); });
+      pl.on('mousemove', (e) => lineTip.setLatLng(e.latlng));
+      pl.on('mouseout', () => map.closeTooltip(lineTip));
+      pl.on('click', (e) => { L.DomEvent.stopPropagation(e); if (ADMIN) showSel(s); openViewer(s, e.latlng); });
+    }
+  }
+  if (hlSeqId) highlight(hlSeqId);
+}
+function renderCards() {
+  const title = (CFG.resumen && CFG.resumen[0] && CFG.resumen[0].titulo) || 'Total mapeado';
+  let body;
+  if (COUNT.km == null) body = '<b>— km</b><span>Pulsa «Actualizar conteo» para sumar lo visible en el mapa.</span>';
+  else body = `<b>${fmt(COUNT.km)} km</b><span>${COUNT.n.toLocaleString('es-MX')} secuencias en el área visible · ${esc(COUNT.filtros)}. Tramos superpuestos contados una sola vez.</span>`
+    + (COUNT.big ? '<span class="stale">El área es muy grande: acerca el mapa para contar todo.</span>' : '')
+    + (COUNT.stale ? '<span class="stale">El área o los filtros cambiaron. Pulsa «Actualizar conteo».</span>' : '');
+  const tip = `Cómo se cuenta:\n• Solo se suma lo que está visible en el mapa, con los filtros de fecha activados.\n• No se cuentan líneas empalmadas: cada levantamiento se divide en muestras de ${CONFIG.SAMPLE_M} m y el mapa en cuadros de ${CONFIG.DEDUP_CELL_M} m por lado. Si varios levantamientos pasan por el mismo cuadro, solo se cuenta uno (el de mayor longitud en ese cuadro).\n• Es decir, tramos que quedan a menos de ~${CONFIG.DEDUP_CELL_M} m entre sí se consideran el mismo y se cuentan una sola vez.`;
+  $('cards').innerHTML = `<div class="kpi" title="${esc(tip)}"><span class="t">${esc(title)}</span>${body}</div>`;
+  const zonas = (CFG.zonas || []).map((z) => z.nombre).join(', ');
+  $('kmNote').textContent = `El conteo es sobre el área visible del mapa. Al abrir se carga completa la zona${zonas ? ' (' + zonas + ')' : ''}.`;
+}
+function markStale() { if (COUNT.km != null && !COUNT.stale) { COUNT.stale = true; renderCards(); } }
+// Suma los km de lo que muestra el mapa dentro del área visible, sin repetir tramos superpuestos:
+// cada línea se divide en muestras, se asignan a celdas de DEDUP_CELL_M metros y en cada celda se toma el mayor aporte de una sola secuencia.
+function countVisibleKm() {
+  const b = map.getBounds(), W = b.getWest(), E = b.getEast(), So = b.getSouth(), N = b.getNorth();
+  const kx = 111320 * Math.cos(b.getCenter().lat * Math.PI / 180), ky = 110574;
+  const cell = CONFIG.DEDUP_CELL_M, step = CONFIG.SAMPLE_M;
+  const cells = new Map(); let n = 0;
+  for (const s of mapSet()) {
+    const own = new Map();
+    for (const p of s.parts) {
+      for (let i = 1; i < p.length; i++) {
+        const a = p[i - 1], c = p[i], d = haversine(a, c);
+        if (!d) continue;
+        const k = Math.max(1, Math.ceil(d / step)), len = d / k;
+        for (let j = 0; j < k; j++) {
+          const tt = (j + 0.5) / k, lat = a[0] + (c[0] - a[0]) * tt, lng = a[1] + (c[1] - a[1]) * tt;
+          if (lat < So || lat > N || lng < W || lng > E) continue;
+          const key = Math.floor(lng * kx / cell) + ',' + Math.floor(lat * ky / cell);
+          own.set(key, (own.get(key) || 0) + len);
+        }
+      }
+    }
+    if (!own.size) continue;
+    n++;
+    for (const [key, v] of own) if (v > (cells.get(key) || 0)) cells.set(key, v);
+  }
+  let m = 0; for (const v of cells.values()) m += v;
+  return { km: m / 1000, n };
+}
+$('countBtn').addEventListener('click', async () => {
+  const btn = $('countBtn'); btn.disabled = true; btn.textContent = 'Contando…';
+  try {
+    const b = map.getBounds(), bl = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    await requestLoad([bl]);   // asegura que lo visible esté cargado
+    const r = countVisibleKm();
+    const act = FILT.filter((f) => f.on).map((f) => f.titulo);
+    COUNT = { ...r, filtros: customOn() ? 'fechas personalizadas: ' + (CUSTOM.from || 'sin inicio') + ' a ' + (CUSTOM.to || 'sin fin') : (FILT.length ? 'filtros: ' + (act.join(', ') || 'ninguno') : 'sin filtros de fecha'), stale: false, big: tilesFor(bl).length > CONFIG.MAX_TILES };
+  } finally { btn.disabled = false; btn.textContent = 'Actualizar conteo'; }
+  renderCards();
+});
+function filterTip(f) {
+  const d = (v) => new Date(v + 'T00:00:00').toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' });
+  const rango = f.desde && f.hasta ? `Del ${d(f.desde)} al ${d(f.hasta)}` : f.desde ? `Desde el ${d(f.desde)} (sin fecha final)` : f.hasta ? `Hasta el ${d(f.hasta)}` : 'Todas las fechas';
+  const orgs = ORGS.map((o) => o.nombre).join(', ') || 'ninguna';
+  return `${rango}\nOrganizaciones: ${orgs}`;
+}
+function renderFilters() {
+  $('filters').innerHTML = FILT.map((f) => `<label title="${esc(filterTip(f))}"><input type="checkbox" data-flt="${f.i}"${f.on ? ' checked' : ''}><span class="sw" style="background:${GREEN}"></span>${esc(f.titulo)}</label>`).join('') || '<p class="hint">Sin filtros. Agrega "filtros" en config.js.</p>';
+}
+$('filters').addEventListener('change', (e) => {
+  const c = e.target.closest('[data-flt]'); if (!c) return;
+  FILT[+c.dataset.flt].on = c.checked;
+  if (c.checked && customOn()) { CUSTOM.from = CUSTOM.to = ''; $('cFrom').value = ''; $('cTo').value = ''; }
+  renderMap(); markStale();
+});
+function onCustomChange() {
+  CUSTOM.from = $('cFrom').value; CUSTOM.to = $('cTo').value;
+  FILT.forEach((f) => { f.on = !customOn() && f.activo !== false; });   // con fechas personalizadas se apagan los predefinidos; al limpiar, vuelven a activarse
+  renderFilters(); renderMap(); markStale();
+}
+$('cFrom').addEventListener('change', onCustomChange);
+$('cTo').addEventListener('change', onCustomChange);
+$('cClear').addEventListener('click', () => { $('cFrom').value = ''; $('cTo').value = ''; onCustomChange(); });
+function renderAll() { renderMap(); renderCards(); if (ADMIN) renderAdmin(); }
+
+// ---------- visor de imágenes (MapillaryJS) + punto sobre el mapa ----------
+let mly = null;          // instancia de mapillary.Viewer
+let posMarker = null;    // punto con cono de dirección
+let hlSeqId = null;      // secuencia resaltada
+let lastBearing = 0;
+
+async function imageError(id) {
+  try {
+    const r = await fetch(`${CONFIG.API}/${id}?fields=id&access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+    return r.ok ? '' : `HTTP ${r.status} ${(await r.text()).slice(0, 160)}`;
+  } catch (e) { return e.message; }
+}
+// Devuelve { id } con una imagen que la API sí entrega, o { err } con el motivo.
+// Foto más cercana al clic usando la capa "image" de los tiles z14 (esto sí funciona con el token actual).
+async function nearestFromTiles(s, ll) {
+  const z = 14, x = lonToTile(ll.lng, z), y = latToTile(ll.lat, z);
+  const res = await fetch(`${CONFIG.TILES}/${z}/${x}/${y}?access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+  if (!res.ok) return null;
+  const t = decodeTile(new Uint8Array(await res.arrayBuffer()));
+  let best = null, bd = Infinity;
+  for (const f of t.images) {
+    if (String(f.props.sequence_id) !== s.id) continue;
+    const [px, py] = f.lines[0][0];
+    const d = haversine([ll.lat, ll.lng], tilePointToLatLng(px, py, f.extent, z, x, y));
+    if (d < bd) { bd = d; best = String(f.props.id); }
+  }
+  return best;
+}
+async function pickImage(s, ll) {
+  let err = '';
+  try { const near = await nearestFromTiles(s, ll); if (near) return { id: near }; } catch (_) {}
+  for (const radius of [50]) {
+    try {
+      const q = new URLSearchParams({ access_token: CONFIG.TOKEN, fields: 'id,sequence', lat: String(ll.lat), lng: String(ll.lng), radius: String(radius), limit: '100' });
+      const r = await fetch(`${CONFIG.API}/images?${q}`);
+      if (!r.ok) { err = `búsqueda cercana: HTTP ${r.status} ${(await r.text()).slice(0, 160)}`; continue; }
+      const j = await r.json();
+      const hit = (j.data || []).find((i) => String(i.sequence) === s.id);
+      if (hit) return { id: String(hit.id) };
+    } catch (e) { err = 'búsqueda cercana: ' + e.message; }
+  }
+  // Respaldo: imágenes de la propia secuencia (la del tile, la de en medio y la primera)
+  if (s.img) return { id: s.img };
+  const cand = [];
+  try {
+    const r = await fetch(`${CONFIG.API}/image_ids?sequence_id=${encodeURIComponent(s.id)}&access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+    if (r.ok) {
+      const ids = ((await r.json()).data || []).map((d) => String(d.id));
+      if (ids.length) cand.push(ids[Math.floor(ids.length / 2)], ids[0]);
+    } else err = `lista de la secuencia: HTTP ${r.status} ${(await r.text()).slice(0, 160)}`;
+  } catch (e) { err = 'lista de la secuencia: ' + e.message; }
+  if (cand.length) return { id: cand[0] };
+  return { err: err || 'sin imágenes disponibles' };
+}
+function highlight(seqId) {
+  hlSeqId = seqId;
+  hlLayer.clearLayers();
+  const s = seqId && S.seqs.get(seqId);
+  if (!s) return;
+  const opts = { interactive: false, renderer: canvas };
+  const halos = s.parts.map((p) => L.polyline(p, { ...opts, color: '#ffffff', weight: 9, opacity: 0.95 }).addTo(hlLayer));
+  const lineas = s.parts.map((p) => L.polyline(p, { ...opts, color: colorOf(s), weight: 5, opacity: 1 }).addTo(hlLayer));
+  // El resaltado del levantamiento completo se dibuja por debajo de todas las demás líneas (tramos, evaluación, selección).
+  lineas.forEach((l) => l.bringToBack()); halos.forEach((l) => l.bringToBack());
+}
+function setBearing(deg) {
+  if (typeof deg !== 'number' || isNaN(deg)) return;
+  lastBearing = deg;
+  const el = posMarker && posMarker.getElement();
+  const cone = el && el.querySelector('.cone');
+  if (cone) cone.style.transform = `rotate(${deg}deg)`;
+}
+// Cada vez que el visor cambia de foto (al avanzar o reproducir), movemos el punto en el mapa.
+function onMlyImage(e) {
+  const im = e.image;
+  if (!im || !im.lngLat) return;
+  curImgId = String(im.id);
+  const ll = [im.lngLat.lat, im.lngLat.lng];
+  if (!posMarker) {
+    posMarker = L.marker(ll, {
+      icon: L.divIcon({ className: 'pos', html: '<div class="cone"></div><div class="dot"></div>', iconSize: [56, 56], iconAnchor: [28, 28] }),
+      interactive: false, keyboard: false, zIndexOffset: 1000
+    }).addTo(map);
+  } else posMarker.setLatLng(ll);
+  setBearing(typeof im.compassAngle === 'number' && im.compassAngle >= 0 ? im.compassAngle : lastBearing);
+  const inset = $('mapwrap').classList.contains('viewer-big');
+  if (firstFix) { firstFix = false; map.invalidateSize(); if (inset) map.setView(ll, Math.max(map.getZoom(), 16), { animate: false }); else if (!map.getBounds().pad(-0.1).contains(ll)) map.panTo(ll, { animate: true, duration: 0.4 }); }
+  else if (inset || !map.getBounds().pad(-0.2).contains(ll)) map.panTo(ll, { animate: true, duration: 0.4 });
+  const sid = String(im.sequenceId || '');
+  if (sid && sid !== hlSeqId) highlight(sid);
+}
+// Reajusta mapa y visor tras cambiar el layout y vuelve a centrar el punto.
+function mapResize() {
+  setTimeout(() => {
+    map.invalidateSize();
+    if (mly) mly.resize();
+    if (posMarker) map.setView(posMarker.getLatLng(), map.getZoom(), { animate: false });
+  }, 60);
+}
+let curImgId = '';
+let openToken = 0, loadTimer = null, curId = '', curGot = false, apiOk = null, apiMsg = '', firstFix = true;
+function destroyViewer() {
+  clearTimeout(loadTimer);
+  if (mly) { try { mly.remove(); } catch (_) {} mly = null; }
+  $('mly').innerHTML = '';
+  if (posMarker) { posMarker.remove(); posMarker = null; }
+}
+// Respaldo: visor de embed de Mapillary (no usa token, pero no informa la posición, así que no hay punto móvil).
+function useEmbed(id, why) {
+  clearTimeout(loadTimer);
+  if (mly) { try { mly.remove(); } catch (_) {} mly = null; }
+  $('mly').innerHTML = `<iframe src="https://www.mapillary.com/embed?image_key=${encodeURIComponent(id)}&style=photo" title="Imágenes de Mapillary" allow="fullscreen" allowfullscreen style="width:100%;height:100%;border:0;background:#000"></iframe>`;
+  setStatus('Visor básico (sin punto móvil). Motivo: ' + why, true);
+}
+async function fallbackEmbed(id) {
+  const why = await imageError(id);
+  useEmbed(id, why || 'MapillaryJS no pudo cargar la imagen ' + id);
+}
+// MapillaryJS solo permite moveTo si el visor se creó con una imagen válida; por eso se recrea en cada clic.
+window.addEventListener('unhandledrejection', (e) => {
+  if (!mly) return;
+  if (!curGot) fallbackEmbed(curId);
+  else setStatus('Visor: ' + ((e.reason && e.reason.message) || e.reason), true);
+});
+async function openViewer(s, ll) {
+  if (!window.mapillary) return setStatus('No se pudo cargar MapillaryJS (revisa tu conexión).', true);
+  const my = ++openToken;
+  const pick = await pickImage(s, ll);
+  if (my !== openToken) return;
+  if (!pick.id) return setStatus('No se pudo obtener una imagen de este levantamiento. ' + pick.err, true);
+  const id = pick.id;
+  curImgId = id;
+  // Solo la primera vez: ¿la API deja leer imágenes con este token? Si no, se va directo al visor básico.
+  if (apiOk === null) {
+    const bad = await imageError(id);
+    if (my !== openToken) return;
+    apiOk = !bad; apiMsg = bad;
+  }
+  setStatus('');
+  destroyViewer();
+  highlight(s.id);
+  // El mapa se queda grande y el visor de Mapillary aparece en el recuadro de la esquina.
+  // Si el visor ya estaba abierto, se respeta la disposición que la persona haya elegido con el botón de intercambio.
+  const w = $('mapwrap');
+  if (!w.classList.contains('split')) w.classList.add('split', 'map-big');
+  firstFix = true;
+  map.invalidateSize();
+  if (apiOk === false) return useEmbed(id, apiMsg || 'la API no permite leer imágenes con este token');
+  curId = id; curGot = false;
+  try {
+    mly = new mapillary.Viewer({ accessToken: CONFIG.TOKEN, container: 'mly', imageId: id, component: { cover: false } });
+    mly.on('image', (e) => { curGot = true; clearTimeout(loadTimer); setStatus(''); onMlyImage(e); });
+    mly.on('bearing', (e) => setBearing(e.bearing));
+  } catch (err) { return fallbackEmbed(id); }
+  loadTimer = setTimeout(() => { if (!curGot) fallbackEmbed(id); }, 8000);
+}
+function closeViewer() {
+  openToken++;
+  destroyViewer();
+  hlLayer.clearLayers(); hlSeqId = null;
+  $('mapwrap').classList.remove('split', 'viewer-big', 'map-big');
+  mapResize();
+}
+$('btnClose').addEventListener('click', closeViewer);
+// Time Travel solo existe en la app web de Mapillary: se abre su página de comparación para la imagen actual.
+$('btnTT').addEventListener('click', () => {
+  const id = curImgId || curId; if (!id) return;
+  const q = new URLSearchParams({ pKey: id, focus: 'photo' });
+  if (posMarker) { const ll = posMarker.getLatLng(); q.set('lat', ll.lat.toFixed(6)); q.set('lng', ll.lng.toFixed(6)); q.set('z', '18'); }
+  window.open('https://www.mapillary.com/app/time-travel?' + q, '_blank', 'noopener');
+});
+$('btnSwap').addEventListener('click', () => {
+  const w = $('mapwrap'), viewerBig = w.classList.contains('viewer-big');
+  w.classList.toggle('viewer-big', !viewerBig);
+  w.classList.toggle('map-big', viewerBig);
+  mapResize();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('mapwrap').classList.contains('split')) closeViewer(); });
+
+// ---------- exportar ----------
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('expCsv').addEventListener('click', () => {
+  const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+  const org = (s) => { const o = matchOrg(s); return o ? o.nombre : s.org; };
+  const rows = [['secuencia', 'usuario', 'id_usuario', 'organizacion', 'fecha', 'km']];
+  for (const s of mapSet()) rows.push([s.id, userName(s), s.creator, org(s), s.t0 ? new Date(s.t0).toISOString() : '', s.km.toFixed(3)]);
+  download('levantamientos.csv', '﻿' + rows.map((r) => r.map(q).join(',')).join('\n'), 'text/csv;charset=utf-8');
+});
+$('expGeo').addEventListener('click', () => {
+  const features = mapSet().map((s) => ({
+    type: 'Feature',
+    properties: { secuencia: s.id, usuario: userName(s), id_usuario: s.creator, organizacion: (matchOrg(s) || {}).nombre || s.org, fecha: s.t0 ? new Date(s.t0).toISOString() : null, km: +s.km.toFixed(3) },
+    geometry: { type: 'MultiLineString', coordinates: s.parts.map((p) => p.map(([lat, lng]) => [lng, lat])) }
+  }));
+  download('levantamientos.geojson', JSON.stringify({ type: 'FeatureCollection', features }), 'application/geo+json');
+});
+
+// ---------- administración (solo con ?admin) ----------
+function copyText(text, btn) {
+  const done = () => { const t = btn.textContent; btn.textContent = 'Copiado'; setTimeout(() => (btn.textContent = t), 1200); };
+  const fallback = () => { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (_) {} ta.remove(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+}
+function seqInView(s, b) {
+  const W = b.getWest(), E = b.getEast(), So = b.getSouth(), N = b.getNorth();
+  for (const p of s.parts) for (const q of p) if (q[0] >= So && q[0] <= N && q[1] >= W && q[1] <= E) return true;
+  return false;
+}
+function showSel(s) {
+  const o = matchOrg(s), name = userName(s);
+  const line = `{ nombre: '${S.names.get(s.creator) || 'NOMBRE'}', id: '${s.creator}' },`;
+  $('admSel').className = ''; $('admSel').style.margin = '0 0 6px';
+  $('admSel').innerHTML = `<table><tbody>
+    <tr><td>Usuario</td><td>${esc(name)}</td></tr>
+    <tr><td>ID usuario</td><td>${esc(s.creator)}</td></tr>
+    <tr><td>Organización</td><td>${o ? esc(o.nombre) + ' · ' : ''}${esc(s.org || '—')}</td></tr>
+    <tr><td>Fecha</td><td>${s.t0 ? fmtDate(s.t0) : 'sin fecha'}</td></tr>
+    <tr><td>Distancia</td><td>${fmt(s.km, 2)} km</td></tr>
+    <tr><td>Secuencia</td><td>${esc(s.id)}</td></tr>
+  </tbody></table><button data-copy="${esc(line)}" style="margin-top:6px;width:100%">Copiar línea para config.js</button>`;
+}
+async function refreshView() {
+  const btn = $('refreshBtn'), b = map.getBounds(), bl = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  const tiles = tilesFor(bl);
+  if (tiles.length > CONFIG.MAX_TILES) return setStatus('Acerca el mapa para refrescar esta vista.', true);
+  btn.disabled = true; btn.textContent = 'Refrescando…';
+  try {
+    for (const [x, y] of tiles) removeTile(`${x}/${y}`);
+    S.nameFail.clear();
+    await requestLoad([bl]);
+    renderAdmin();
+  } finally { btn.disabled = false; btn.textContent = 'Refrescar vista'; }
+}
+$('refreshBtn').addEventListener('click', refreshView);
+function renderAdmin() {
+  const byUser = new Map(), byOrg = new Map(), vb = map.getBounds();
+  for (const s of S.seqs.values()) {
+    if (!seqInView(s, vb)) continue;
+    const u = byUser.get(s.creator) || { km: 0 }; u.km += s.km; byUser.set(s.creator, u);
+    if (s.org) { const o = byOrg.get(s.org) || { km: 0 }; o.km += s.km; byOrg.set(s.org, o); }
+  }
+  $('admUsers').innerHTML = [...byUser.entries()].sort((a, b) => b[1].km - a[1].km).map(([cid, u]) => {
+    const name = S.names.get(cid) || '';
+    const line = `{ nombre: '${name || 'NOMBRE'}', id: '${cid}' },`;
+    return `<tr><td>${esc(name || '(sin nombre)')}</td><td>${esc(cid)}</td><td class="num">${fmt(u.km)}</td><td><button data-copy="${esc(line)}">Copiar</button></td></tr>`;
+  }).join('');
+  $('admOrgs').innerHTML = [...byOrg.entries()].sort((a, b) => b[1].km - a[1].km).map(([oid, o]) => {
+    const line = `{ nombre: 'NOMBRE', id: '${oid}' },`;
+    return `<tr><td>${esc(oid)}</td><td class="num">${fmt(o.km)}</td><td><button data-copy="${esc(line)}">Copiar</button></td></tr>`;
+  }).join('');
+}
+$('adminBox').addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (b) copyText(b.dataset.copy, b); });
+$('showAll').addEventListener('change', () => { renderMap(); markStale(); });
+async function diagnose() {
+  const pre = $('diag'); pre.hidden = false; pre.textContent = 'Probando…\n'; pre.classList.add('proc');
+  const say = (t) => { pre.textContent += t + '\n'; };
+  const z = CONFIG.TILE_Z;
+  say('MapillaryJS cargado: ' + (window.mapillary ? 'sí' : 'NO'));
+  for (const [name, lat, lng] of [['León', 21.1219, -101.6826], ['CDMX', 19.4326, -99.1332]]) {
+    const tx = lonToTile(lng, z), ty = latToTile(lat, z);
+    say(`\nTile de ${name} (z${z}/${tx}/${ty})`);
+    try {
+      const res = await fetch(`${CONFIG.TILES}/${z}/${tx}/${ty}?access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+      say(`  HTTP ${res.status}`);
+      if (!res.ok) continue;
+      const buf = new Uint8Array(await res.arrayBuffer()); const t = decodeTile(buf);
+      say(`  ${(buf.length / 1024).toFixed(0)} KB · capas: ` + t.layers.map((l) => `${l.name}(${l.n})`).join(', ') + ` · secuencias: ${t.features.length}`);
+      for (const f of t.features.slice(0, 2)) say('  ejemplo: ' + JSON.stringify(f.props));
+      const f0 = t.features.find((f) => f.props.image_id != null);
+      if (f0) {
+        const r2 = await fetch(`${CONFIG.API}/${f0.props.image_id}?fields=creator&access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+        say(`  usuario de la imagen ${f0.props.image_id}: HTTP ${r2.status} → ${(await r2.text()).slice(0, 200)}`);
+        const r3 = await fetch(`${CONFIG.API}/images?access_token=${encodeURIComponent(CONFIG.TOKEN)}&fields=id,sequence,computed_geometry&lat=${lat}&lng=${lng}&radius=50&limit=3`);
+        say(`  fotos cercanas (lat/lng): HTTP ${r3.status} → ${(await r3.text()).slice(0, 300)}`);
+        const r4 = await fetch(`${CONFIG.API}/${f0.props.image_id}?fields=id,computed_geometry`, { headers: { Authorization: 'OAuth ' + CONFIG.TOKEN } });
+        say(`  imagen con cabecera OAuth: HTTP ${r4.status} → ${(await r4.text()).slice(0, 200)}`);
+        const r5 = await fetch(`${CONFIG.API}/image_ids?sequence_id=${encodeURIComponent(f0.props.id)}&access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+        say(`  image_ids de la secuencia: HTTP ${r5.status} → ${(await r5.text()).slice(0, 200)}`);
+      }
+    } catch (e) { say('  falló: ' + e.message); }
+  }
+  // Prueba con un levantamiento real (de tus usuarios si hay uno en el tile) y con la capa "image" de los tiles
+  try {
+    const tok = encodeURIComponent(CONFIG.TOKEN);
+    const tx = lonToTile(-101.6826, z), ty = latToTile(21.1219, z);
+    const res = await fetch(`${CONFIG.TILES}/${z}/${tx}/${ty}?access_token=${tok}`);
+    const t = decodeTile(new Uint8Array(await res.arrayBuffer()));
+    const mine = t.features.find((f) => USERS.some((u) => u.id === String(f.props.creator_id))) || t.features[0];
+    say(`\nLevantamiento de prueba (${USERS.some((u) => u.id === String(mine.props.creator_id)) ? 'de tus usuarios' : 'cualquiera'}): ${JSON.stringify(mine.props)}`);
+    const ln0 = mine.lines[0], [px, py] = ln0[Math.floor(ln0.length / 2)];
+    const [la, lo] = tilePointToLatLng(px, py, mine.extent, z, tx, ty);
+    say(`  punto sobre la línea: ${la.toFixed(5)}, ${lo.toFixed(5)}`);
+    const r1 = await fetch(`${CONFIG.API}/images?access_token=${tok}&fields=id,sequence&lat=${la}&lng=${lo}&radius=100&limit=5`);
+    say(`  fotos cercanas a ese punto: HTTP ${r1.status} → ${(await r1.text()).slice(0, 250)}`);
+    const x2 = lonToTile(lo, 14), y2 = latToTile(la, 14);
+    const r2 = await fetch(`${CONFIG.TILES}/14/${x2}/${y2}?access_token=${tok}`);
+    const t2 = decodeTile(new Uint8Array(await r2.arrayBuffer()));
+    say(`  tile z14: HTTP ${r2.status} · capas: ` + t2.layers.map((l) => `${l.name}(${l.n})`).join(', '));
+    const same = t2.images.filter((f) => String(f.props.sequence_id) === String(mine.props.id));
+    say(`  imágenes en la capa "image": ${t2.images.length} · de este levantamiento: ${same.length}`);
+    const im = same[0] || t2.images[0];
+    if (im) {
+      say('  ejemplo de imagen: ' + JSON.stringify(im.props));
+      const r3 = await fetch(`${CONFIG.API}/${im.props.id}?fields=id,computed_geometry&access_token=${tok}`);
+      say(`  leer esa imagen: HTTP ${r3.status} → ${(await r3.text()).slice(0, 250)}`);
+    }
+  } catch (e) { say('  prueba extra falló: ' + e.message); }
+  say('\nListo. Copia este texto si algo no cuadra.'); pre.classList.remove('proc');
+}
+$('diagBtn').addEventListener('click', diagnose);
+
+// ---------- ciudades (detección automática) ----------
+const CITY_KEY = 'visor-ciclovias-ciudades-v2';
+const HOME = { nombre: CFG.ciudadPrincipal || 'León, México', centro: mapCfg.centro || [21.1074, -101.7159], zoom: mapCfg.zoom || 12 };
+const CITIES = [];
+let userLoc = null;   // ubicación del visitante (solo vive en su navegador)
+function renderCities() {
+  const sel = $('citySel'), cur = sel.value;
+  sel.innerHTML = `<option value="home">${esc(HOME.nombre)}</option>` + (userLoc ? '<option value="me">Mi ubicación (aproximada)</option>' : '') + CITIES.map((c, i) => `<option value="${i}">${esc(c.nombre)}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'home';
+}
+$('citySel').addEventListener('change', () => {
+  const v = $('citySel').value;
+  if (v === 'home') map.setView(HOME.centro, HOME.zoom);
+  else if (v === 'me') { if (userLoc) map.setView(userLoc, LOC_ZOOM); }
+  else { const c = CITIES[+v]; if (c) map.setView(c.centro, 12); }
+});
+function scopeProps(p) {
+  const cid = String(p.creator_id), oid = p.organization_id != null ? String(p.organization_id) : '';
+  return USERS.some((u) => { const id = userId(u); return id && id === cid; }) || !!(oid && ORGS.some((o) => o.id && o.id === oid));
+}
+// Agrupa puntos cercanos (celdas de 0.25°, ~28 km; las vecinas se unen) en zonas de mapeo.
+// "centro" es el punto medio de la celda con más levantamientos (el corazón de la ciudad), no el centro de la caja.
+function clusterPoints(pts) {
+  const cell = 0.25, m = new Map();
+  for (const p of pts) { const k = Math.floor(p[0] / cell) + ',' + Math.floor(p[1] / cell); if (!m.has(k)) m.set(k, []); m.get(k).push(p); }
+  const keys = [...m.keys()], parent = new Map(keys.map((k) => [k, k]));
+  const find = (k) => { while (parent.get(k) !== k) { parent.set(k, parent.get(parent.get(k))); k = parent.get(k); } return k; };
+  for (const k of keys) {
+    const [a, b] = k.split(',').map(Number);
+    for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) { const n = (a + da) + ',' + (b + db); if (parent.has(n)) parent.set(find(n), find(k)); }
+  }
+  const groups = new Map();
+  for (const k of keys) { const r = find(k); if (!groups.has(r)) groups.set(r, { pts: [], best: null }); const g = groups.get(r), cp = m.get(k); g.pts.push(...cp); if (!g.best || cp.length > g.best.length) g.best = cp; }
+  return [...groups.values()].map((g) => {
+    let s = 90, w = 180, n = -90, e = -180;
+    for (const [la, lo] of g.pts) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+    const centro = [g.best.reduce((a, p) => a + p[0], 0) / g.best.length, g.best.reduce((a, p) => a + p[1], 0) / g.best.length];
+    const step = Math.max(1, Math.floor(g.pts.length / 5)), muestras = [];
+    for (let i = 0; i < g.pts.length && muestras.length < 5; i += step) muestras.push(g.pts[i]);
+    return { centro, bounds: [w, s, e, n], n: g.pts.length, muestras };
+  });
+}
+// Pone nombre por votación: se consulta el nombre de varios puntos del grupo y gana el más frecuente,
+// para que un pueblo vecino (p. ej. en el centro de la caja) no le gane a la ciudad principal.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Nombres de ciudades: primero BigDataCloud y, si responde con error, OpenStreetMap (Nominatim) como respaldo.
+// Un error 400/401/402/403 no se arregla reintentando: ese servicio se deja de usar el resto de la sesión.
+let bdcCaido = false, nomUltimo = 0;
+async function geoBigData(p) {
+  for (let i = 0; i < 3 && !bdcCaido; i++) {
+    try {
+      const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${p[0]}&longitude=${p[1]}&localityLanguage=es`);
+      if (r.ok) { const j = await r.json(); return { ciudad: j.city || j.locality || j.principalSubdivision || '', pais: j.countryName || '' }; }
+      log('BigDataCloud respondió HTTP ' + r.status);
+      if (r.status !== 429 && r.status < 500) { bdcCaido = true; break; }
+    } catch (e) { log('BigDataCloud: ' + e.message); }
+    await sleep(800 * (i + 1));
+  }
+  return null;
+}
+async function geoNominatim(p) {
+  const espera = nomUltimo + 1100 - Date.now(); if (espera > 0) await sleep(espera);   // la política de Nominatim pide 1 consulta por segundo
+  nomUltimo = Date.now();
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=es&lat=${p[0]}&lon=${p[1]}`);
+    if (!r.ok) { log('Nominatim respondió HTTP ' + r.status); return null; }
+    const j = await r.json(), a = j.address || {};
+    return { ciudad: a.city || a.town || a.municipality || a.village || a.county || a.state || '', pais: a.country || '' };
+  } catch (e) { log('Nominatim: ' + e.message); return null; }
+}
+async function geoNombre(p) { return (await geoBigData(p)) || (await geoNominatim(p)); }
+async function nameCity(c) {
+  const votos = new Map(); let pais = '';
+  const pts = [c.centro, ...c.muestras].slice(0, bdcCaido ? 3 : 6);   // con el respaldo (1 consulta/s) se usan menos puntos
+  for (let idx = 0; idx < pts.length; idx++) {
+    const g = await geoNombre(pts[idx]);
+    if (g && g.ciudad) { if (!pais && g.pais) pais = g.pais; votos.set(g.ciudad, (votos.get(g.ciudad) || 0) + (idx === 0 ? 1.5 : 1)); }
+    if (!bdcCaido) await sleep(150);
+  }
+  const top = [...votos.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (top) return { pais: pais || '', ciudad: top[0] };
+  return { pais: '', ciudad: `Zona ${c.centro[0].toFixed(2)}, ${c.centro[1].toFixed(2)}`, sinNombre: true };
+}
+// Ciudades precargadas a mano en config.js → ciudadesFijas: ya traen su nombre, así que no se consulta nada.
+// radio (en grados, 0.25 ≈ 28 km) define su caja; los levantamientos detectados dentro de esa caja no se vuelven a nombrar.
+const FIJAS = (CFG.ciudadesFijas || []).filter((c) => c && c.ciudad && Array.isArray(c.centro)).map((c) => {
+  const r = Number(c.radio) || 0.25, [la, lo] = c.centro;
+  return { centro: [la, lo], bounds: [lo - r, la - r, lo + r, la + r], n: 0, fija: true, pais: c.pais || '', ciudad: c.ciudad, nombre: c.pais ? `${c.pais}, ${c.ciudad}` : c.ciudad };
+});
+const enFija = (c) => FIJAS.some((f) => c.centro[1] >= f.bounds[0] && c.centro[1] <= f.bounds[2] && c.centro[0] >= f.bounds[1] && c.centro[0] <= f.bounds[3]);
+function publicarCiudades(detectadas) {
+  CITIES.length = 0;
+  CITIES.push(...[...FIJAS, ...detectadas.filter((c) => !enFija(c))].sort((a, b2) => (a.pais || '\uffff').localeCompare(b2.pais || '\uffff', 'es') || a.ciudad.localeCompare(b2.ciudad, 'es')));
+  renderCities();
+}
+async function scanCities() {
+  const det = CFG.deteccionCiudades || {};
+  if (det.activa === false) { publicarCiudades([]); $('citySel').disabled = false; return; }
+  publicarCiudades([]);   // las precargadas aparecen de inmediato, mientras se detectan las demás
+  const sig = USERS.map((u) => u.id).join(',') + '|' + ORGS.map((o) => o.id).join(',');
+  try {
+    const c = JSON.parse(localStorage.getItem(CITY_KEY) || 'null');
+    if (c && c.sig === sig && Date.now() - c.t < 7 * 864e5 && !c.cities.some((x) => x.sinNombre || /^Zona /.test(x.ciudad || ''))) { publicarCiudades(c.cities); return; }
+  } catch (_) {}
+  const Z = 6, b = det.limites || [-118.5, -56, -34, 33], tiles = [];
+  for (let x = lonToTile(b[0], Z); x <= lonToTile(b[2], Z); x++) for (let y = latToTile(b[3], Z); y <= latToTile(b[1], Z); y++) tiles.push([x, y]);
+  const pts = []; let i = 0, done = 0;
+  const worker = async () => {
+    while (i < tiles.length) {
+      const [x, y] = tiles[i++];
+      try {
+        const res = await fetch(`${CONFIG.TILES}/${Z}/${x}/${y}?access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+        if (res.ok && res.status !== 204) {
+          const t = decodeTile(new Uint8Array(await res.arrayBuffer()));
+          for (const f of t.features) {
+            if (!scopeProps(f.props) || !f.lines.length) continue;
+            const ln = f.lines[0], [px, py] = ln[Math.floor(ln.length / 2)];
+            pts.push(tilePointToLatLng(px, py, f.extent, Z, x, y));
+          }
+        }
+      } catch (e) { log('Ciudades ' + x + '/' + y + ': ' + e.message); }
+      done++; $('cityNote').textContent = `Buscando otras ciudades con levantamientos… ${Math.round(done / tiles.length * 100)}%`;
+    }
+  };
+  await Promise.all(Array.from({ length: 3 }, worker));
+  const hb = (c) => HOME.centro[1] >= c.bounds[0] - 0.15 && HOME.centro[1] <= c.bounds[2] + 0.15 && HOME.centro[0] >= c.bounds[1] - 0.15 && HOME.centro[0] <= c.bounds[3] + 0.15;
+  const clusters = clusterPoints(pts).filter((c) => !hb(c) && !enFija(c)).sort((a, b2) => b2.n - a.n).slice(0, 40);
+  const byName = new Map();
+  for (const c of clusters) {
+    const nm = await nameCity(c);
+    c.pais = nm.pais; c.ciudad = nm.ciudad; c.sinNombre = !!nm.sinNombre; c.nombre = nm.pais ? `${nm.pais}, ${nm.ciudad}` : nm.ciudad;
+    delete c.muestras;
+    const prev = byName.get(c.nombre);
+    if (!prev || c.n > prev.n) byName.set(c.nombre, c);
+  }
+  const detectadas = [...byName.values()];
+  if (!detectadas.some((x) => x.sinNombre)) { try { localStorage.setItem(CITY_KEY, JSON.stringify({ t: Date.now(), sig, cities: detectadas })); } catch (_) {} }   // si algún nombre falló, no se guarda: se reintenta en la próxima visita
+  publicarCiudades(detectadas);
+  $('cityNote').textContent = CITIES.length ? '' : 'No se detectaron otras ciudades con levantamientos.';
+}
+
+// ---------- ubicación del usuario ----------
+// Se estima por la dirección IP (ciudad aproximada), sin pedir permiso de ubicación al navegador. Se consulta un servicio
+// externo de geolocalización por IP (config.js → ubicacionUsuario.proveedores), que recibe la IP del visitante; nada se guarda.
+// Si todos fallan, tardan demasiado o el visitante ya movió el mapa, el mapa se queda en la ciudad principal (León).
+const LOC_CFG = CFG.ubicacionUsuario || {};
+const LOC_ZOOM = LOC_CFG.zoom || 12;
+const LOC_PROVEEDORES = LOC_CFG.proveedores || ['https://ipwho.is/', 'https://get.geojs.io/v1/ip/geo.json', 'https://ipapi.co/json/'];
+async function ubicacionPorIP() {
+  for (const url of LOC_PROVEEDORES) {
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), LOC_CFG.esperaMs || 4000);
+    try {
+      const res = await fetch(url, { signal: ac.signal, cache: 'no-store' });
+      if (!res.ok) continue;
+      const d = await res.json();
+      const lat = Number(d.latitude ?? d.lat), lng = Number(d.longitude ?? d.lon ?? d.lng);
+      if (d.success === false || d.error || !isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0) || Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+      log(`Ubicación por IP (${new URL(url).host}): ${lat.toFixed(3)}, ${lng.toFixed(3)} · ${[d.city, d.region, d.country || d.country_name].filter(Boolean).join(', ')} · IP ${d.ip || '?'}`);
+      return [lat, lng];
+    } catch (e) { log(`Ubicación por IP (${new URL(url).host}) falló: ${e.message}`); }
+    finally { clearTimeout(tm); }
+  }
+  return null;
+}
+async function locateUser() {
+  if (LOC_CFG.activa === false) return;
+  let moved = false;
+  map.on('dragstart', () => { moved = true; });
+  const loc = await ubicacionPorIP();
+  if (!loc) return;                  // sin resultado: se queda en León
+  userLoc = loc;
+  renderCities();
+  if (moved) return;                 // si ya movió el mapa a mano, no se lo quitamos
+  $('citySel').value = 'me';
+  map.setView(userLoc, LOC_ZOOM);
+}
+
+// ---------- evaluación de calles ----------
+// La lógica (tramos, puntaje, clasificación) vive en evaluador.js; los datos publicados en evaluacion.js.
+// Visitantes: solo ven lo publicado en evaluacion.js. Con ?admin se pueden generar tramos y editar;
+// los cambios se guardan como borrador en este navegador y se publican descargando evaluacion.js.
+const EVL = window.Evaluador;
+const EV_KEY = 'visor-ciclovias-evaluacion-v1';
+let metWin = null;   // ventana «Metodología» (se crea más abajo)
+const EV = { criterios: [], tramos: [], gen: '', zona: '', mode: 'clase', sel: null, sinDescargar: false, base: '', edits: {}, descartados: 0, msg: '', cortes: [], draftCortes: [], draftRest: [], selElim: null, campoActivo: null, ayuda: false, dividiendo: null, brocha: null, eliminados: [], draftElim: [], item: null, titulo: '', ciudad: null, errCarga: '', ocultos: new Set(['eliminado']) };
+const evLayer = L.layerGroup().addTo(map);
+const evRiskLayer = L.layerGroup().addTo(map);   // ⚠️ de «Riesgo de criminalidad»; solo en la pestaña «Evaluación»
+const evSelLayer = L.layerGroup().addTo(map);
+const evCutLayer = L.layerGroup().addTo(map);
+const EV_TITULOS = { proceso: 'En proceso', sin: 'Sin evaluar (convencional)', sinclas: 'Sin clasificar', noeval: 'No evaluable', fuera: 'Fuera de evaluación' };
+const EV_ORDEN = ['biciamigable', 'recomendable', 'precaucion', 'practica', 'proceso', 'sin', 'sinclas', 'noeval', 'fuera'];
+const evDash = (g) => g === 'fuera' || g === 'sinclas';   // líneas punteadas
+const evColor = (g) => { const c = EVL.CLASES.find((x) => x.k === g); return c ? c.color : EVL.COLORES[g]; };
+const evTitulo = (g) => { const c = EVL.CLASES.find((x) => x.k === g); return c ? c.titulo : EV_TITULOS[g]; };
+// Etiqueta de cada tramo: fecha y organización (o usuario) del levantamiento del que viene.
+const evEtiqueta = (t) => { const l = t.lev || {}; return `${l.t0 ? fmtDate(l.t0) : 'Sin fecha'}<br>${esc((ADMIN ? [l.org, l.usr] : [l.org]).filter(Boolean).join(' · ') || 'Sin organización')}`; };
+const evNombre = (t) => { const l = t.lev || {}; return (t.calle && t.calle !== '(sin nombre)') ? t.calle : ([l.org, l.usr].filter(Boolean).join(' · ') + (l.t0 ? ' · ' + fmtDate(l.t0) : '') || 'Tramo'); };
+// Escala por fecha del levantamiento: 10 tonos como máximo, del azul (el más antiguo) al rojo (el más reciente), con el amarillo como color intermedio.
+const EDAD_N = 10, EDAD_HUES = [240, 55, 0];   // azul · amarillo · rojo (el tono recorre los matices intermedios)
+const EDAD_TONOS = Array.from({ length: EDAD_N }, (_, i) => {
+  const f = i / (EDAD_N - 1) * 2, k = Math.min(1, Math.floor(f)), u = f - k;
+  return `hsl(${Math.round(EDAD_HUES[k] + (EDAD_HUES[k + 1] - EDAD_HUES[k]) * u)}, 90%, 50%)`;
+});
+const EDAD_GRADIENTE = 'linear-gradient(90deg,' + EDAD_TONOS.join(',') + ')';   // la leyenda se ve como escala continua
+function evRangoFechas() { let mn = Infinity, mx = -Infinity; for (const t of EV.tramos) { const x = t.lev && t.lev.t0; if (x > 0) { if (x < mn) mn = x; if (x > mx) mx = x; } } return { mn, mx }; }
+function evColorEdad(t0, r) {
+  if (!(t0 > 0)) return '#9aa5a0';
+  if (!(r.mx > r.mn)) return EDAD_TONOS[EDAD_N - 1];
+  return EDAD_TONOS[Math.min(EDAD_N - 1, Math.floor(EDAD_N * (t0 - r.mn) / (r.mx - r.mn)))];
+}
+const evHoy = () => new Date().toISOString().slice(0, 10);
+const evOrigen = (o, h) => { const x = EVL.ORIGENES[o]; return (x ? `<span class="org" title="${esc(x.t)}">${x.icono}</span>` : '') + (h ? '<span class="org" title="Heredado del tramo original antes de dividirlo: revísalo y ajústalo si cambia">↩</span>' : ''); };
+const evKey = (item) => EV_KEY + ':' + item.archivo;   // un borrador por archivo de evaluación
+const evSave = () => { try { localStorage.setItem(EV.item ? evKey(EV.item) : EV_KEY, JSON.stringify({ base: EV.base, edits: EV.edits, cortes: EV.draftCortes, elim: EV.draftElim, rest: EV.draftRest })); } catch (_) {} };
+
+// ---- varias evaluaciones (config.js → evaluaciones): un archivo .js por ciudad, que se carga al elegirlo ----
+const EVALS = (CFG.evaluaciones && CFG.evaluaciones.length ? CFG.evaluaciones : [{ archivo: 'evaluacion.js', titulo: HOME.nombre }]).map((e) => ({ archivo: String(e.archivo), titulo: String(e.titulo || e.archivo) }));
+let evCadena = Promise.resolve(), evCarga = 0;
+// Cada archivo define window.EVALUACION; se cargan de uno en uno para que no se pisen.
+function evLeer(item) {
+  const p = evCadena.then(() => new Promise((ok, fail) => {
+    window.EVALUACION = undefined;
+    const s = document.createElement('script');
+    s.src = item.archivo + (ADMIN ? (item.archivo.includes('?') ? '&' : '?') + 't=' + Date.now() : '');
+    s.onload = () => { const d = window.EVALUACION; s.remove(); if (d) ok(d); else fail(new Error('el archivo ' + item.archivo + ' no define window.EVALUACION')); };
+    s.onerror = () => { s.remove(); fail(new Error('no se pudo leer ' + item.archivo)); };
+    document.head.appendChild(s);
+  }));
+  evCadena = p.catch(() => {});
+  return p;
+}
+const evCerca = (a, b) => Math.abs(a[0] - b[0]) < 0.2 && Math.abs(a[1] - b[1]) < 0.2;
+function evIrACiudad() {
+  const c = EV.ciudad, centro = c && c.centro ? c.centro : HOME.centro, zoom = c && c.zoom ? c.zoom : HOME.zoom;
+  const v = evCerca(centro, HOME.centro) ? 'home' : String(CITIES.findIndex((x) => x.bounds && centro[1] >= x.bounds[0] - 0.15 && centro[1] <= x.bounds[2] + 0.15 && centro[0] >= x.bounds[1] - 0.15 && centro[0] <= x.bounds[3] + 0.15));
+  const sel = $('citySel'); if ([...sel.options].some((o) => o.value === v)) sel.value = v;
+  map.setView(centro, zoom);
+}
+function evCiudadDeZona(b, nombre, vista) {
+  const centro = vista ? [map.getCenter().lat, map.getCenter().lng] : [(b[1] + b[3]) / 2, (b[0] + b[2]) / 2];
+  if (evCerca(centro, HOME.centro)) return { nombre: HOME.nombre, centro: [...HOME.centro], zoom: HOME.zoom };
+  return { nombre, centro: centro.map((n) => Math.round(n * 1e5) / 1e5), zoom: vista ? map.getZoom() : (mapCfg.zoom || 12) };
+}
+function evAplicar(pub, item) {
+  EV.item = item;
+  EV.tramos = (pub.tramos || []).map((t) => ({ ...t, datos: t.datos || {} }));
+  EV.gen = pub.generado || ''; EV.zona = pub.zona || ''; EV.base = EV.gen; EV.cortes = pub.cortes || []; EV.eliminados = pub.eliminados || [];
+  EV.titulo = pub.titulo || item.titulo || pub.zona || ''; EV.ciudad = pub.ciudad || null; EV.criterios = Array.isArray(pub.criterios) ? pub.criterios.map(String) : [];
+  metActualizar();
+  EV.edits = {}; EV.draftCortes = []; EV.draftElim = []; EV.draftRest = []; EV.descartados = 0; EV.sinDescargar = false; EV.msg = ''; EV.errCarga = '';
+  EV.sel = null; EV.selElim = null; EV.campoActivo = null; EV.dividiendo = null;
+  if (ADMIN) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(evKey(item)) || localStorage.getItem(EV_KEY) || 'null');
+      const n = raw && raw.edits ? Object.keys(raw.edits).length + (raw.cortes || []).length + (raw.elim || []).length + (raw.rest || []).length : 0;
+      if (raw && raw.base === EV.base) {
+        EV.edits = raw.edits || {};
+        EV.draftRest = raw.rest || [];
+        EV.draftCortes = raw.cortes || [];
+        for (const c of EV.draftCortes) {   // se repiten las divisiones del borrador; los ids de las mitades son deterministas
+          const i = EV.tramos.findIndex((x) => x.id === c.id), d = i >= 0 ? EVL.dividir(EV.tramos[i], c.p) : null;
+          if (d) EV.tramos.splice(i, 1, d.a, d.b);
+        }
+        EV.draftElim = raw.elim || [];
+        for (const r of EV.draftRest) if (r.t && !EV.tramos.some((x) => x.id === r.id)) EV.tramos.push(r.t);   // eliminados publicados que se restauraron
+        for (const d of EV.draftElim) { const i = EV.tramos.findIndex((x) => x.id === d.id); if (i >= 0) EV.tramos.splice(i, 1); }
+        for (const t of EV.tramos) { const e = EV.edits[t.id]; if (e) { t.datos = e.datos || {}; t.fuera = !!e.fuera; if (e.riesgo !== undefined) t.riesgo = !!e.riesgo; t.nota = e.nota || ''; } }
+      } else if (n) EV.descartados = n;   // evaluacion.js cambió desde que se hicieron esos cambios
+    } catch (_) {}
+  }
+}
+async function evElegir(i, aCiudad) {
+  const item = EVALS[i]; if (!item) return;
+  if (EV.sinDescargar && EV.item && EV.item !== item && !confirm('Hay tramos generados que aún no descargas; si cambias de evaluación se perderán. ¿Cambiar de todos modos?')) { $('evalSel').value = String(EVALS.indexOf(EV.item)); return; }
+  const mi = ++evCarga;
+  $('evalNote').textContent = 'Cargando la evaluación…'; $('evalNote').classList.toggle('proc', ADMIN);
+  let pub = null, err = '';
+  try { pub = await evLeer(item); } catch (e) { err = e.message; }
+  if (mi !== evCarga) return;
+  evAplicar(pub || { tramos: [] }, item); EV.errCarga = err;
+  cerrarFicha(); renderEval();
+  if (aCiudad) evIrACiudad();
+}
+function initEval() {
+  if (ADMIN) $('evalSummary').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-evoj]'); if (!b) return;
+    const g = b.dataset.evoj; EV.ocultos.has(g) ? EV.ocultos.delete(g) : EV.ocultos.add(g);
+    renderEval();
+  });
+  if (!EVL) return;
+  $('evalAdmin').hidden = !ADMIN; $('genBox').hidden = !ADMIN;
+  $('evalSel').innerHTML = EVALS.map((e, i) => `<option value="${i}">${esc(e.titulo)}</option>`).join('');
+  $('evalSel').addEventListener('change', () => evElegir(+$('evalSel').value, true));
+  $('evalZone').innerHTML = (CFG.zonas || []).map((z, i) => `<option value="${i}">${esc(z.nombre)}</option>`).join('') + '<option value="vista">Área visible del mapa</option>';
+  $('evalEdad').addEventListener('change', () => { EV.mode = $('evalEdad').checked ? 'antiguedad' : 'clase'; renderEval(); });
+  $('evalGenHint').textContent = `Toma los levantamientos de los usuarios y organizaciones de config.js, con los filtros de fecha activados arriba, que tocan la zona elegida. Cada levantamiento pasa como un tramo entero, sin recortes: las partes que el mapa carga por cuadros se unen en una sola línea y los levantamientos empalmados se conservan todos. Se pintan de rojo (el más reciente) a azul (el más antiguo) y, al pasar el cursor, dicen su fecha y organización. Tú los cortas con «Dividir este tramo…» y quitas lo que sobre con «Eliminar este tramo»; los eliminados se ven como líneas rosa punteadas y se pueden ocultar. La evaluación se hace sobre lo que quede. Si vuelves a generar, se conserva lo ya capturado (si el tramo se movió, llega marcado con ↩) y se vuelven a aplicar tus divisiones y eliminaciones; los tramos sin captura se reemplazan por los de los filtros activos. Al terminar descarga evaluacion.js: colócalo junto a index.html para publicarlo.`;
+  $('evalGen').addEventListener('click', generarTramos);
+  $('evalExport').addEventListener('click', exportEval);
+  $('evalExport2').addEventListener('click', exportEval);
+  $('evMlyProbar').addEventListener('click', mlyProbar);
+  $('evalUndoDel').addEventListener('click', deshacerEliminacion);
+  $('evalClear').addEventListener('click', () => {
+    if (!confirm('¿Descartar los cambios guardados en este navegador? Lo que no hayas descargado y publicado se perderá.')) return;
+    EV.edits = {}; EV.draftCortes = []; EV.draftElim = []; EV.draftRest = []; EV.sinDescargar = false; evSave(); location.reload();
+  });
+  $('evalFicha').addEventListener('click', (e) => {
+    if (e.target.closest('[data-evclose]')) return cerrarFicha();
+    if (e.target.closest('[data-evnext]')) return siguientePendiente();
+    if (e.target.closest('[data-evpaint]')) return alternarBrocha();
+    if (e.target.closest('[data-evsplit]')) return alternarDivision();
+    if (e.target.closest('[data-evrestore]')) return restaurarEliminado();
+    if (e.target.closest('[data-evdel]')) return eliminarTramo();
+    if (e.target.closest('[data-evsug]')) return mlySugerir();
+    if (e.target.closest('[data-evrev]')) return revisarHeredados();
+    const c = e.target.closest('[data-evc]'); if (c) confirmarSugerencia(c.dataset.evc);
+  });
+  $('evalFicha').addEventListener('change', editarFicha);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && EV.dividiendo) { EV.dividiendo = null; modoDivision(); const t = EV.tramos.find((x) => x.id === EV.sel); if (t) showFicha(t, true); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && EV.brocha) { EV.brocha = null; modoBrocha(); EV.msg = 'Pegado de propiedades cancelado.'; renderEval(); const t = EV.tramos.find((x) => x.id === EV.sel); if (t) showFicha(t, true); } });
+  iniciarAtajos();
+  window.addEventListener('beforeunload', (e) => { if (EV.sinDescargar) { e.preventDefault(); e.returnValue = ''; } });
+  evElegir(0, false);   // la primera de la lista es la evaluación por defecto; el mapa no se mueve al abrir
+}
+
+const EV_OJO = '<svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EV_OJO_X = '<svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="21" x2="21" y2="3"/></svg>';
+const evOff = (g) => ADMIN && EV.ocultos.has(g) ? ' class="evoff"' : '';
+const evOjo = (g) => ADMIN ? `<button type="button" class="evojo" data-evoj="${g}" title="${EV.ocultos.has(g) ? 'Mostrar' : 'Ocultar'} esta capa" aria-label="${EV.ocultos.has(g) ? 'Mostrar' : 'Ocultar'} esta capa" aria-pressed="${!EV.ocultos.has(g)}">${EV.ocultos.has(g) ? EV_OJO_X : EV_OJO}</button>` : '';
+function renderEval() {
+  evLayer.clearLayers(); evRiskLayer.clearLayers();
+  const res = EVL.resumen(EV.tramos), n = EV.tramos.length;
+  $('evalNote').classList.remove('proc');
+  const elimAll = ADMIN ? evElimVisibles() : [], nEl = elimAll.length, kmEl = elimAll.reduce((a, e) => a + (e.g && e.g.length > 1 ? EVL.longitud(e.g) : 0), 0) / 1000;   // los eliminados también suman (solo administrador)
+  $('evalNote').textContent = n
+    ? `Tramos generados el ${new Date(EV.gen).toLocaleString('es-MX')}${EV.zona ? ' · ' + EV.zona : ''} · ${n.toLocaleString('es-MX')} tramos; cada uno sigue la línea de un levantamiento de Mapillary (con su fecha y organización) y se corta y depura a mano. Rangos: 0–44.9 con práctica, 45–61.9 con precaución, 62–74.9 recomendable, 75–105 biciamigable.`
+    : (EV.errCarga ? 'No se pudo cargar la evaluación (' + EV.errCarga + '). ' : 'Todavía no hay tramos. ') + (ADMIN ? 'Genera los tramos abajo.' : '');
+  const rf = evRangoFechas(), verElim = ADMIN && (EV.eliminados.length + EV.draftElim.length) > 0;
+  $('evalLegend').innerHTML = EV.mode === 'none' ? '' : EV.mode === 'antiguedad'
+    ? (rf.mx > 0 ? `<div class="agebar" style="background:${EDAD_GRADIENTE}"></div><div class="agelbl"><span>${fmtDate(rf.mn)}<br>más antiguo</span><span style="text-align:right">${fmtDate(rf.mx)}<br>más reciente</span></div>` : '<div class="hint" style="margin:0">Los tramos no tienen fecha de levantamiento.</div>')
+    : '';
+  $('evalSummary').innerHTML = n ? `<table><thead><tr><th>Clasificación</th><th class="num">Tramos</th><th class="num">km</th></tr></thead><tbody>`
+    + EV_ORDEN.map((g) => `<tr${evOff(g)}><td>${evOjo(g)}<span class="sw${evDash(g) ? ' dash' : ''}" style="background:${evColor(g)};color:${evColor(g)};margin-right:6px"></span>${esc(evTitulo(g))}</td><td class="num">${res[g].n.toLocaleString('es-MX')}</td><td class="num">${fmt(res[g].km, 1)}</td></tr>`).join('')
+    + (ADMIN ? `<tr${evOff('eliminado')}><td>${evOjo('eliminado')}<span class="sw dash" style="color:#d6336c;margin-right:6px"></span>Tramo eliminado</td><td class="num">${nEl.toLocaleString('es-MX')}</td><td class="num">${fmt(kmEl, 1)}</td></tr>` : '')
+    + `</tbody><tfoot><tr><td>Total</td><td class="num">${(EV_ORDEN.reduce((a, g) => a + res[g].n, 0) + nEl).toLocaleString('es-MX')}</td><td class="num">${fmt(EV_ORDEN.reduce((a, g) => a + res[g].km, 0) + kmEl, 1)}</td></tr><tr class="leyenda"><td colspan="3"><span class="ev-riesgo-ley">⚠️</span> Riesgo de criminalidad</td></tr></tfoot></table>` : '';
+  if (ADMIN) {
+    const ed = Object.keys(EV.edits).length, nc = EV.draftCortes.length, ne = EV.draftElim.length;
+    $('evalUndoDel').disabled = !ne; $('evalAdmNote').classList.remove('proc');
+    $('evalAdmNote').textContent = (EV.msg ? EV.msg + ' ' : '') + (EV.sinDescargar ?'⚠ Hay tramos generados que aún no descargas: descarga evaluacion.js antes de cerrar la página. ' : '')
+      + (EV.draftRest.length ? `${EV.draftRest.length} tramo(s) eliminado(s) restaurado(s) en este navegador. ` : '')
+      + (nc ? `${nc} división(es) de tramos guardada(s) en este navegador. ` : '')
+      + (ne ? `${ne} tramo(s) eliminado(s) en este navegador. ` : '')
+      + (ed ? `${ed} tramo(s) editado(s) en este navegador; para publicarlos descarga evaluacion.js y reemplaza el del sitio. ` : '')
+      + (EV.descartados ? `Se ignoraron ${EV.descartados} cambio(s) guardados antes, porque evaluacion.js se actualizó después. ` : '');
+  }
+  if (document.querySelector('.panel').dataset.tab !== 'eval') return;   // la capa de evaluación solo se ve en su pestaña
+  if (verElim && !EV.ocultos.has('eliminado')) {
+    for (const e of evElimVisibles()) {
+      if (!e.g || e.g.length < 2) continue;
+      const l = e.lev || (e.t && e.t.lev) || {};
+      const pe = L.polyline(e.g, { color: '#d6336c', weight: 3, opacity: 0.9, dashArray: '3 6', renderer: canvas }).addTo(evLayer)
+        .bindTooltip(`Tramo eliminado${e.f ? ' el ' + esc(e.f) : ''}<br>${l.t0 ? fmtDate(l.t0) : 'Sin fecha'}${l.org || l.usr ? '<br>' + esc([l.org, l.usr].filter(Boolean).join(' · ')) : ''}<br><i>Clic para restaurarlo</i>`, { sticky: true, className: 'linetip' });
+      if (ADMIN) pe.on('click', (ev) => { L.DomEvent.stopPropagation(ev); seleccionarEliminado(e); });
+    }
+  }
+  for (const t of EV.tramos) {
+    const g = EVL.grupoDe(t), edad = EV.mode === 'antiguedad', suave = g === 'fuera';
+    if (ADMIN && EV.ocultos.has(g)) continue;
+    const pl = edad
+      ? L.polyline(t.g, { color: evColorEdad(t.lev && t.lev.t0, rf), weight: 4, opacity: 0.9, renderer: canvas }).addTo(evLayer)
+      : L.polyline(t.g, { color: evColor(g), weight: suave || g === 'sin' || g === 'sinclas' ? 3 : 6, opacity: suave ? 0.6 : 0.95, dashArray: evDash(g) ? '4 6' : null, renderer: canvas }).addTo(evLayer);
+    const p = g === 'biciamigable' || g === 'recomendable' || g === 'precaucion' || g === 'practica' ? EVL.puntaje(t) : null;
+    pl.bindTooltip(`${evEtiqueta(t)}<br>${fmt(t.long / 1000, 2)} km · ${esc(evTitulo(g))}${p ? ' · ' + fmt(p.total, 1) + ' / ' + EVL.MAX_TOTAL : ''}`, { sticky: true, className: 'linetip' });
+    pl.on('click', (e) => {
+      L.DomEvent.stopPropagation(e);
+      if (ADMIN && EV.brocha) { if (t.id === EV.brocha.de) return; if (!pegarPropiedades(t)) return; }
+      if (ADMIN && EV.dividiendo) { if (t.id === EV.dividiendo) return dividirEn(t, e.latlng); EV.dividiendo = null; modoDivision(); }
+      showFicha(t);
+      const s = t.lev && S.seqs.get(t.lev.sec);
+      if (s) { if (ADMIN) showSel(s); openViewer(s, e.latlng); }
+    });
+  }
+  evDibujarRiesgos();
+}
+
+// ⚠️ a la mitad de cada tramo con «Riesgo de criminalidad», desplazado un lado de la línea (en píxeles, para que
+// no quede encima del tramo a ningún zoom). Se redibuja al hacer zoom; solo se ve en la pestaña «Evaluación».
+const RIESGO_PX = 20;
+function evDibujarRiesgos() {
+  evRiskLayer.clearLayers();
+  if (document.querySelector('.panel').dataset.tab !== 'eval') return;
+  const icono = L.divIcon({ className: 'ev-riesgo', html: '⚠️', iconSize: [24, 24], iconAnchor: [12, 12] });
+  for (const t of EV.tramos) {
+    if (!t.riesgo || !t.g || t.g.length < 2 || (ADMIN && EV.ocultos.has(EVL.grupoDe(t)))) continue;
+    const mitad = EVL.longitud(t.g) / 2; let acum = 0, a = t.g[0], b = t.g[1], f = 0;
+    for (let i = 1; i < t.g.length; i++) {
+      const d = EVL.haversine(t.g[i - 1], t.g[i]);
+      if (acum + d >= mitad && d > 0) { a = t.g[i - 1]; b = t.g[i]; f = (mitad - acum) / d; break; }
+      acum += d; a = t.g[i - 1]; b = t.g[i]; f = 1;
+    }
+    const m = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    const pm = map.latLngToContainerPoint(m), pa = map.latLngToContainerPoint(a), pb = map.latLngToContainerPoint(b);
+    let dx = pb.x - pa.x, dy = pb.y - pa.y; const n = Math.hypot(dx, dy);
+    if (!n) continue; dx /= n; dy /= n;
+    const lado = map.containerPointToLatLng(L.point(pm.x - dy * RIESGO_PX, pm.y + dx * RIESGO_PX));   // perpendicular (lado izquierdo del sentido de la línea)
+    L.marker(lado, { icon: icono, interactive: false, keyboard: false }).addTo(evRiskLayer);
+  }
+}
+map.on('zoomend', evDibujarRiesgos);
+
+function drawSel(t) {
+  evSelLayer.clearLayers();
+  if (!t) return;
+  const o = { interactive: false, renderer: canvas };
+  L.polyline(t.g, { ...o, color: '#ffffff', weight: 11, opacity: 0.95 }).addTo(evSelLayer);
+  L.polyline(t.g, { ...o, color: evColor(EVL.grupoDe(t)), weight: 6, opacity: 1 }).addTo(evSelLayer);
+}
+function cerrarFicha() { EV.campoActivo = null; EV.sel = null; EV.selElim = null; EV.dividiendo = null; modoDivision(); EV.brocha = null; modoBrocha(); evSelLayer.clearLayers(); $('evalFicha').hidden = true; }
+
+// ---- atajos de teclado (configurados en evaluador.js → ATAJOS) ----
+const AT = EVL.ATAJOS;
+const evTeclaTxt = (k) => k.split('+').map((x) => (x.length === 1 ? x.toUpperCase() : x.charAt(0).toUpperCase() + x.slice(1))).join('+');
+const evKbdAcc = (n) => (AT.activos && AT.acciones[n] ? `<kbd>${esc(evTeclaTxt(AT.acciones[n]))}</kbd>` : '');
+const evKbdCampo = (k) => (AT.activos && AT.campos[k] ? `<kbd>${esc(evTeclaTxt(AT.campos[k]))}</kbd>` : '');
+const evNum = (i) => (AT.activos && i < AT.opciones.length ? `${esc(AT.opciones[i])}. ` : '');
+const evNinguno = () => (AT.activos && AT.ninguno ? `${esc(AT.ninguno)}. ` : '');
+function atajosHtml() {
+  if (!AT.activos) return '';
+  const fila = (k, tit) => (k ? `<span><kbd>${esc(evTeclaTxt(k))}</kbd></span><span>${esc(tit)}</span>` : '');
+  const acc = Object.entries(AT.acciones).map(([n, k]) => fila(k, EVL.ATAJOS_ETIQUETAS[n] || n)).join('');
+  const cam = Object.entries(AT.campos).map(([n, k]) => fila(k, n === 'infra' ? 'Campo: Infraestructura ciclista' : n === 'ubicacion' ? 'Campo: Ubicación de la ciclovía' : 'Campo: ' + (EVL.CAMPO[n] ? EVL.CAMPO[n].t : n))).join('');
+  return `<details class="evatajos"${EV.ayuda ? ' open' : ''}><summary>Atajos de teclado</summary><div class="atg">${acc}${cam}`
+    + `<span><kbd>${esc(AT.opciones[0] || '')}</kbd>…<kbd>${esc(AT.opciones[AT.opciones.length - 1] || '')}</kbd></span><span>Con un campo activo: elegir esa opción (en varias opciones, marcar / desmarcar)</span>`
+    + `<span><kbd>${esc(AT.ninguno)}</kbd></span><span>Con un campo activo: «sin capturar» / «Ninguno»</span><span><kbd>Esc</kbd></span><span>Salir del campo activo o del modo dividir</span></div></details>`;
+}
+
+function fichaHtml(t) {
+  const p = EVL.puntaje(t), est = EVL.estadoDe(t), g = EVL.grupoDe(t), lev = t.lev || {};
+  let h = `<div class="evrow"><b>${esc(evNombre(t))}</b><button data-evclose type="button" aria-label="Cerrar ficha">✕</button></div>`;
+  h += `<div class="hint" style="margin:0">${fmt(t.long / 1000, 2)} km (${t.long} m)${t.obsoleto ? ' · ya no aparece en el último cálculo de tramos' : ''}</div>`;
+  h += `<div><span class="sw${evDash(g) ? ' dash' : ''}" style="background:${evColor(g)};color:${evColor(g)};margin-right:6px"></span><b>${esc(evTitulo(g))}</b></div>`;
+  if (est === 'evaluado') h += `<div class="evbig" style="color:${evColor(g)}">${fmt(p.total, 1)} / ${EVL.MAX_TOTAL}</div>`;
+  if (est === 'evaluado' || est === 'en proceso') {
+    h += EVL.CATEGORIAS.map((c) => `<div class="evcat"><span>${esc(c.t)}</span><span>${fmt(p.cat[c.k].pts, 1)} / ${c.max}${p.cat[c.k].completo ? '' : ' (incompleto)'}</span></div>`).join('');
+    if (est === 'en proceso') h += `<div class="hint" style="margin:0">Faltan ${p.faltan.length} campo(s) para calcular la clasificación.</div>`;
+  }
+  if (est === 'sin clasificar') h += '<div class="hint" style="margin:0">Aún no se ha clasificado la ubicación de la ciclovía. Elígela abajo (si va sobre el arroyo vial, «Convencional») para que el tramo pase a «Sin evaluar».</div>';
+  if (est === 'no evaluable') h += '<div class="hint" style="margin:0">Este tipo de ciclovía no se evalúa con el manual: no entra al puntaje ni a los promedios.</div>';
+  if (lev.sec) h += `<div class="hint" style="margin:0">Levantamiento ${evOrigen('auto')}: ${esc([lev.org, lev.usr].filter(Boolean).join(' · ') || 'sin organización')}${lev.t0 ? ' · ' + fmtDate(lev.t0) : ' · sin fecha'}</div>`;
+  if (t.sug) h += `<div class="hint" style="margin:0">Pista de OSM ${evOrigen('auto')}: ${esc(t.sug)}</div>`;
+  if (!ADMIN) {
+    if (t.riesgo) h += '<div class="hint" style="margin:0">⚠️ Riesgo de criminalidad</div>';
+    const ks = Object.keys(t.datos || {}).filter((k) => EVL.dato(t, k) !== undefined);
+    if (ks.length) {
+      h += '<table class="evtbl"><tbody>' + ks.map((k) => {
+        const d = t.datos[k], tit = k === 'ubicacion' ? 'Ubicación de la ciclovía' : (EVL.CAMPO[k] ? EVL.CAMPO[k].t : k);
+        return `<tr><td>${esc(tit)}</td><td>${esc(EVL.etiquetaValor(k, d.v))}</td><td class="org">${evOrigen(d.o, d.h)}</td></tr>`;
+      }).join('') + '</tbody></table>';
+    }
+    if (t.nota) h += `<div class="hint" style="margin:0">Nota: ${esc(t.nota)}</div>`;
+    return h;
+  }
+  // ----- administración: clasificación del tramo + formulario del manual -----
+  const nh = Object.values(t.datos || {}).filter((d) => d.h).length;
+  if (nh) h += `<div class="hint" style="margin:0">↩ ${nh} dato(s) heredado(s) del tramo que se dividió: revísalos y cambia los que no apliquen en esta parte. <button type="button" data-evrev data-fid="rev">Dar por revisados ${evKbdAcc('darPorRevisados')}</button></div>`;
+  h += atajosHtml();
+  h += `<div class="evctl">
+    <button type="button" data-evnext data-fid="next">Siguiente pendiente (el más cercano) → ${evKbdAcc('siguiente')}</button>
+    <button type="button" data-evdel data-fid="del">Eliminar este tramo ${evKbdAcc('eliminar')}</button>
+    <button type="button" data-evsplit data-fid="split">${EV.dividiendo === t.id ? 'Cancelar división' : 'Dividir este tramo…'} ${evKbdAcc('dividir')}</button>
+    ${EV.dividiendo === t.id ? '<span class="hint" style="margin:0">Haz clic sobre el tramo, en el mapa, en el punto de corte (Esc cancela).</span>' : ''}
+    <button type="button" data-evpaint data-fid="paint" title="Copia todos los datos de evaluación de este tramo para pegarlos en el siguiente tramo que selecciones">${EV.brocha ? 'Cancelar pegado de propiedades' : 'Copiar propiedades al siguiente tramo'} ${evKbdAcc('brocha')}</button>
+    ${EV.brocha ? '<span class="hint" style="margin:0">Propiedades copiadas: haz clic en el tramo donde quieras pegarlas (Esc cancela).</span>' : ''}
+    <button type="button" data-evsug data-fid="sug">Sugerir en el tramo seleccionado ${evKbdAcc('sugerir')}</button>
+    ${sugHtml()}
+    <label>Ubicación de la ciclovía ${evKbdCampo('ubicacion')}<select data-evf="ubicacion" data-fid="ubicacion"><option value="">${evNinguno()}— sin clasificar —</option>${EVL.UBICACIONES.map((u, i) => `<option value="${u.k}"${t.datos && t.datos.ubicacion && t.datos.ubicacion.v === u.k ? ' selected' : ''}>${evNum(i)}${esc(u.t)}${u.noeval ? ' (no evaluable)' : ''}</option>`).join('')}</select></label>
+    <label class="chk"><input type="checkbox" data-evf="fuera" data-fid="fuera"${t.fuera ? ' checked' : ''}> La ciclovía ya no existe ${evKbdAcc('fuera')}</label>
+    <label class="chk"><input type="checkbox" data-evf="riesgo" data-fid="riesgo"${t.riesgo ? ' checked' : ''}> Riesgo de criminalidad ${evKbdAcc('riesgo')}</label>
+     <label>Nota ${evKbdAcc('nota')}<input type="text" data-evf="nota" data-fid="nota" value="${esc(t.nota || '')}"></label>
+  </div>`;
+  if (est !== 'no evaluable' && est !== 'fuera') h += formHtml(t, p);
+  return h;
+}
+
+// ---- formulario de captura (campos del manual) ----
+const evPts = (n) => (Math.round(n * 100) / 100).toLocaleString('es-MX');
+function evCabecera(f, t, d, pts) {
+  const sug = d && d.o === 'sugerido';
+  const sub = pts == null ? '' : `${pts < 0 ? '−' : '+'}${evPts(Math.abs(pts))}`;
+  return `<div class="evrow"><span>${esc(f.t)} ${evKbdCampo(f.k)}</span><span class="pts">${sug ? 'sin contar ' : sub + ' '}${d ? evOrigen(d.o, d.h) : ''}</span></div>`;
+}
+function evConfirmar(k, d) { return d && d.o === 'sugerido' ? `<button type="button" data-evc="${k}" data-fid="c:${k}">Confirmar sugerencia</button>` : ''; }
+function campoHtml(t, f, p) {
+  const d = t.datos[f.k], pend = d && d.o === 'sugerido', pts = f.sinPuntos ? null : p.campos[f.k];
+  let h = `<div class="evf${pend ? ' pend' : ''}">` + evCabecera(f, t, d, pts);
+  if (f.multi) {
+    const sel = d && Array.isArray(d.v) ? d.v : [];
+    h += Object.entries(f.op).map(([k, [tit, pt]], i) => `<label class="chk"><input type="checkbox" data-evm="${f.k}" data-fid="${f.k}:${k}" value="${k}"${sel.includes(k) ? ' checked' : ''}> ${evNum(i)}${esc(tit)}${pt < 0 ? ` <span class="pts">(${pt})</span>` : ''}</label>`).join('');
+    h += `<label class="chk"><input type="checkbox" data-evn="${f.k}" data-fid="${f.k}:ninguno"${d && Array.isArray(d.v) && !d.v.length ? ' checked' : ''}> ${evNinguno()}Ninguno</label>`;
+  } else {
+    h += `<select data-evk="${f.k}" data-fid="${f.k}"><option value="">${evNinguno()}— sin capturar —</option>`
+      + Object.entries(f.op).map(([k, [tit, pt]], i) => `<option value="${k}"${d && d.v === k ? ' selected' : ''}>${evNum(i)}${esc(tit)}${!f.sinPuntos && pt != null ? ` (${evPts(pt)})` : ''}</option>`).join('') + '</select>';
+  }
+  return h + evConfirmar(f.k, d) + '</div>';
+}
+function infraHtml(t, p) {
+  const d = t.datos.tipo, pend = d && d.o === 'sugerido', key = EVL.infraDe(t), pts = p.campos.tipo;
+  return `<div class="evf${pend ? ' pend' : ''}">` + evCabecera({ t: 'Infraestructura ciclista', k: 'infra' }, t, d, pts)
+    + `<select data-evinfra data-fid="infra"><option value="">${evNinguno()}— sin capturar —</option>`
+    + EVL.INFRA.map((i, n) => `<option value="${i.k}"${key === i.k ? ' selected' : ''}>${evNum(n)}${esc(i.t)} (${evPts(i.pts)})</option>`).join('') + '</select>'
+    + evConfirmar('infra', d) + '</div>';
+}
+function formHtml(t, p) {
+  return '<div style="display:flex;flex-direction:column;gap:10px">' + EVL.CATEGORIAS.map((c) => {
+    let h = `<fieldset class="evfs"><legend>${esc(c.t)} · ${evPts(p.cat[c.k].pts)} / ${c.max}</legend>`;
+    for (const f of EVL.CAMPOS) {
+      if (f.k === 'separacion' || (f.cat !== c.k)) continue;
+      h += f.k === 'tipo' ? infraHtml(t, p) : campoHtml(t, f, p);
+    }
+    return h + '</fieldset>';
+  }).join('') + '</div>';
+}
+
+function activarPestana(t) {
+  const panel = document.querySelector('.panel'), cambio = panel.dataset.tab !== t;
+  panel.dataset.tab = t;
+  for (const b of document.querySelectorAll('.tab')) { const on = b.dataset.tab === t; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
+  if (!cambio) return;
+  // «Video mapeos» muestra los levantamientos; «Evaluación» muestra solo la capa de clasificación de la evaluación elegida.
+  if (t === 'eval') { if (map.hasLayer(layer)) map.removeLayer(layer); } else if (!map.hasLayer(layer)) layer.addTo(map);
+  renderEval();
+}
+function showFicha(t, sinDesplazar) {
+  activarPestana('eval');
+  EV.selElim = null;
+  if (EV.dividiendo && EV.dividiendo !== t.id) { EV.dividiendo = null; modoDivision(); }
+  if (EV.sel !== t.id) { EV.campoActivo = null; EV.sugHtml = ''; EV.sugWork = false; }
+  EV.sel = t.id; drawSel(t);
+  const el = $('evalFicha'), foco = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.fid : '';
+  el.innerHTML = fichaHtml(t); el.hidden = false;
+  if (foco) { const n = el.querySelector(`[data-fid="${foco}"]`); if (n && n.tagName !== 'SELECT') n.focus({ preventScroll: true }); }
+  aplicarCampoActivo(false);
+  if (!sinDesplazar) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function evCampoEl(c) {
+  const F = $('evalFicha'); if (F.hidden) return null;
+  return F.querySelector(c === 'infra' ? '[data-evinfra]' : c === 'ubicacion' ? '[data-evf="ubicacion"]' : `[data-evk="${c}"], [data-evm="${c}"]`);
+}
+function aplicarCampoActivo(desplazar) {
+  const F = $('evalFicha'); F.querySelectorAll('.evactivo').forEach((x) => x.classList.remove('evactivo'));
+  const c = EV.campoActivo; if (!c) return;
+  const el = evCampoEl(c); if (!el) { EV.campoActivo = null; return; }
+  const caja = el.closest('.evf') || el.closest('label'); caja.classList.add('evactivo');
+  if (desplazar) caja.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function evActivarCampo(c) {
+  if (!evCampoEl(c)) return false;
+  EV.campoActivo = EV.campoActivo === c ? null : c; aplicarCampoActivo(true); return true;
+}
+// i = 0, 1, 2… elige esa opción; i = -1 = «sin capturar» / «Ninguno».
+function evElegirOpcion(i) {
+  const c = EV.campoActivo, F = $('evalFicha'), el = c && evCampoEl(c); if (!el) return false;
+  if (el.tagName === 'SELECT') {
+    const ops = [...el.options].filter((o) => o.value !== ''), hayVacia = el.options.length > ops.length;
+    if (i < 0 ? !hayVacia : !ops[i]) return false;
+    const v = i < 0 ? '' : ops[i].value;
+    EV.campoActivo = null;
+    if (el.value === v) aplicarCampoActivo(false); else { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+    return true;
+  }
+  const b = i < 0 ? F.querySelector(`[data-evn="${c}"]`) : [...F.querySelectorAll(`[data-evm="${c}"]`)][i];
+  if (!b) return false; b.click(); return true;
+}
+function evAccion(n) {
+  const F = $('evalFicha'), q = (s) => (F.hidden ? null : F.querySelector(s));
+  const clic = (s) => { const b = q(s); if (!b || b.disabled) return false; b.click(); return true; };
+  switch (n) {
+    case 'ayuda': { if (!q('details.evatajos')) return false; EV.ayuda = !EV.ayuda; q('details.evatajos').open = EV.ayuda; return true; }
+    case 'deshacerEliminacion': { const b = $('evalUndoDel'); if (!b || b.disabled) return false; b.click(); return true; }
+    case 'restaurar': if (!EV.selElim) return false; restaurarEliminado(); return true;
+    case 'siguiente': return clic('[data-evnext]');
+    case 'eliminar': return clic('[data-evdel]');
+    case 'dividir': return clic('[data-evsplit]');
+    case 'brocha': return clic('[data-evpaint]');
+    case 'darPorRevisados': return clic('[data-evrev]');
+    case 'fuera': return clic('[data-evf="fuera"]');
+    case 'riesgo': return clic('[data-evf="riesgo"]');
+    case 'sugerir': return clic('[data-evsug]');
+    case 'nota': { const i = q('[data-evf="nota"]'); if (!i) return false; EV.campoActivo = null; aplicarCampoActivo(false); i.focus(); i.select(); return true; }
+    case 'confirmarSugerencias': { let n = 0; while (n++ < 40 && clic('[data-evc]'));  return n > 1; }
+  }
+  return false;
+}
+function iniciarAtajos() {
+  if (!ADMIN) return;
+  const bn = $('evalUndoDel'); if (AT.activos && AT.acciones.deshacerEliminacion) bn.insertAdjacentHTML('beforeend', ' ' + evKbdAcc('deshacerEliminacion'));
+  const probs = EVL.validarAtajos(); if (probs.length) log('Atajos con problemas: ' + probs.join('; '));
+  const acc = {}, cam = {};
+  for (const [n, k] of Object.entries(AT.acciones)) if (k) acc[k] = n;
+  for (const [n, k] of Object.entries(AT.campos)) if (k) cam[k] = n;
+  const tecla = (e) => { const k = e.key.toLowerCase(); return (e.shiftKey && (k.length > 1 || /^[a-z]$/.test(k)) ? 'shift+' : '') + k; };
+  document.addEventListener('keydown', (e) => {
+    if (!AT.activos || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tg = e.target, F = $('evalFicha');
+    const escribiendo = tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || (tg.tagName === 'INPUT' && !['checkbox', 'radio', 'button'].includes(tg.type));
+    const k = tecla(e);
+    if (k === 'escape') {
+      if (escribiendo && F.contains(tg)) { tg.blur(); e.stopImmediatePropagation(); }
+      else if (EV.campoActivo) { EV.campoActivo = null; aplicarCampoActivo(false); e.stopImmediatePropagation(); }
+      return;
+    }
+    if (escribiendo || e.repeat || F.hidden) return;
+    let ok = false;
+    if (acc[k]) ok = evAccion(acc[k]);
+    else if (cam[k]) ok = evActivarCampo(cam[k]);
+    else if (EV.campoActivo && AT.opciones.includes(k) && k.length === 1) ok = evElegirOpcion(AT.opciones.indexOf(k));
+    else if (EV.campoActivo && AT.ninguno && k === AT.ninguno) ok = evElegirOpcion(-1);
+    if (ok) e.preventDefault();
+  }, true);
+}
+function guardarTramo(t) { EV.edits[t.id] = { datos: t.datos, fuera: !!t.fuera, riesgo: !!t.riesgo, nota: t.nota || '' }; evSave(); renderEval(); showFicha(t, true); }
+const evFijar = (t, k, v) => { t.datos[k] = { v, o: 'manual', f: evHoy() }; };
+function editarFicha(e) {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  const el = e.target, hoy = evHoy();
+  if (el.dataset.evsugk) { EV.sugOpc[el.dataset.evsugk] = el.checked; return; }   // casillas de «Sugerir»: solo eligen qué buscar
+  if (el.dataset.evf) {
+    const k = el.dataset.evf;
+    if (k === 'ubicacion') { if (!el.value) delete t.datos.ubicacion; else t.datos.ubicacion = { v: el.value, o: 'manual', f: hoy }; }
+    else if (k === 'fuera') t.fuera = el.checked;
+    else if (k === 'riesgo') t.riesgo = el.checked;
+    else if (k === 'nota') t.nota = el.value;
+  } else if (el.dataset.evinfra !== undefined) {
+    EVL.aplicarInfra(t.datos, el.value, 'manual', hoy);
+    if (el.value === 'amortiguamiento') evFijar(t, 'estacionamiento', 'amortiguamiento');
+    else if (t.datos.estacionamiento && t.datos.estacionamiento.v === 'amortiguamiento') delete t.datos.estacionamiento;
+  } else if (el.dataset.evk) {
+    if (el.value) evFijar(t, el.dataset.evk, el.value); else delete t.datos[el.dataset.evk];
+  } else if (el.dataset.evm) {
+    const k = el.dataset.evm, sel = [...$('evalFicha').querySelectorAll(`[data-evm="${k}"]:checked`)].map((x) => x.value);
+    if (sel.length) evFijar(t, k, sel); else delete t.datos[k];
+  } else if (el.dataset.evn) {
+    if (el.checked) evFijar(t, el.dataset.evn, []); else delete t.datos[el.dataset.evn];
+  } else return;
+  guardarTramo(t);
+}
+function confirmarSugerencia(k) {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  for (const c of k === 'infra' ? ['tipo', 'separacion'] : [k]) if (t.datos[c] && t.datos[c].o === 'sugerido') { t.datos[c] = { ...t.datos[c], o: 'confirmado', f: evHoy() }; delete t.datos[c].h; }
+  guardarTramo(t);
+}
+// Salta al tramo pendiente (sin evaluar o en proceso) más cercano al actual y abre su video.
+function irA(t) {
+  showFicha(t);
+  map.panTo(t.mid);
+  const s = t.lev && S.seqs.get(t.lev.sec);
+  if (s) { showSel(s); openViewer(s, { lat: t.mid[0], lng: t.mid[1] }); }
+}
+function siguientePendiente() {
+  const cur = EV.tramos.find((x) => x.id === EV.sel); if (!cur) return;
+  let mejor = null, md = Infinity;
+  for (const t of EV.tramos) {
+    if (t === cur || !t.mid) continue;
+    const e = EVL.estadoDe(t), her = Object.values(t.datos || {}).some((d) => d.h);
+    if (e !== 'sin clasificar' && e !== 'sin evaluar' && e !== 'en proceso' && !(e === 'evaluado' && her)) continue;
+    const d = EVL.haversine(cur.mid, t.mid); if (d < md) { md = d; mejor = t; }
+  }
+  if (mejor) irA(mejor); else $('evalAdmNote').textContent = 'No quedan tramos pendientes.';
+}
+
+// ---- datos de Mapillary: luminarias y bolardos ----
+const MLY_Z = 14, MLY_CACHE = new Map();
+const mlyCfg = () => EVL.mlyConfig(CFG.datosMapillary);
+// tipo: 'point' = objetos (luminarias, bolardos, bicicleteros); 'traffic_sign' = señales (límites de velocidad)
+async function mlyTile(x, y, tipo = 'point') {
+  const k = tipo + '/' + x + '/' + y; if (MLY_CACHE.has(k)) return MLY_CACHE.get(k);
+  const res = await fetch(`https://tiles.mapillary.com/maps/vtp/mly_map_feature_${tipo === 'point' ? 'point' : 'traffic_sign'}/2/${MLY_Z}/${x}/${y}?access_token=${encodeURIComponent(CONFIG.TOKEN)}`);
+  let pts = [];
+  if (res.ok && res.status !== 204) pts = EVL.decodificarPuntos(new Uint8Array(await res.arrayBuffer()), MLY_Z, x, y, tipo);
+  else if (res.status !== 404 && res.status !== 204) throw new Error(`HTTP ${res.status} en el tile ${MLY_Z}/${x}/${y}`);
+  MLY_CACHE.set(k, pts); return pts;
+}
+async function mlyPuntosDe(t, radio, tipo) {
+  let s = 90, n = -90, w = 180, e = -180;
+  for (const [la, lo] of t.g) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+  const pad = radio / 90000;                        // grados: 1° ≈ 100 km, con margen
+  const out = [];
+  for (let x = lonToTile(w - pad, MLY_Z); x <= lonToTile(e + pad, MLY_Z); x++) for (let y = latToTile(n + pad, MLY_Z); y <= latToTile(s - pad, MLY_Z); y++) out.push(...await mlyTile(x, y, tipo));
+  return out;
+}
+// ---- destinos cercanos: OSM (Overpass) + DENUE (INEGI) + biciestacionamientos de Mapillary ----
+const DST_CFG = CFG.datosDestinos || {};
+const dstCfg = () => EVL.destConfig({ osm: DST_CFG.osm || EVL.DEST.osm, denue: DST_CFG.denue || EVL.DEST.denue });
+const OVERPASS = DST_CFG.overpass || ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function overpassDe(t, radio) {
+  const q = EVL.consultaOverpass(t.g, radio, dstCfg());
+  let ultimo = null;
+  for (const url of OVERPASS) {
+    try {
+      const res = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (!res.ok) { ultimo = new Error('HTTP ' + res.status); continue; }
+      return (await res.json()).elements || [];
+    } catch (e) { ultimo = e; }
+  }
+  throw ultimo || new Error('sin respuesta');
+}
+async function denueDe(t, radio) {
+  const token = (DST_CFG.denueToken || '').trim();
+  if (!token) return null;                                   // sin token: DENUE no se consulta
+  const regs = [];
+  for (const c of EVL.centrosConsulta(t.g, radio)) {
+    const res = await fetch(`https://www.inegi.org.mx/app/api/denue/v1/consulta/Buscar/todos/${c.lat.toFixed(6)},${c.lng.toFixed(6)}/${c.radio}/${encodeURIComponent(token)}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json().catch(() => []);
+    if (Array.isArray(d)) regs.push(...d);
+  }
+  return regs;
+}
+// Junta las tres fuentes para un tramo; cada una que falle se anota en «errores» y no tumba a las demás.
+async function destinosDe(t, a) {
+  const radio = mlyCfg().destinosRadioM, cfg = dstCfg(), errores = [], f = { osm: null, denue: null, mly: a ? a.bicis : null };
+  try { f.osm = EVL.clasificarOSM(await overpassDe(t, radio), cfg); } catch (e) { errores.push('OSM: ' + e.message); }
+  try { const r = await denueDe(t, radio); if (r) f.denue = EVL.clasificarDENUE(r, t.g, radio, cfg); else errores.push('DENUE: sin token en config.js (datosDestinos.denueToken), no se consultó'); }
+  catch (e) { errores.push('DENUE: ' + (e instanceof TypeError ? 'el navegador bloqueó la consulta (CORS) o no hay conexión' : e.message)); }
+  return { ...EVL.resumirDestinos(f), errores };
+}
+async function mlyProbar() {
+  const out = $('evMlyOut'), cfg = mlyCfg();
+  const lista = EV.tramos.filter((t) => !t.fuera && t.g && t.g.length > 1 && t.datos && (t.datos.alumbrado || t.datos.tipo) && t.datos.alumbrado?.o !== 'sugerido');
+  if (!lista.length) { out.innerHTML = '<p class="hint">No hay tramos con alumbrado o infraestructura capturados a mano.</p>'; return; }
+  out.innerHTML = `<p class="hint proc">Consultando Mapillary para ${lista.length} tramo(s)…</p>`;
+  const filas = [], errs = []; let aciertos = 0, comparables = 0, h = '';
+  try {
+    for (const [i, t] of lista.entries()) {
+      const pts = await mlyPuntosDe(t, Math.max(cfg.radioM, cfg.destinosRadioM)), a = EVL.analizarMapillary(t, pts, cfg), s = EVL.sugerirMapillary(a, cfg), dst = await destinosDe(t, a), sa = EVL.analizarSenales(t, await mlyPuntosDe(t, cfg.velRadioM, 'traffic_sign'), cfg), sv = EVL.sugerirVelocidad(sa, cfg), cmp = EVL.compararMapillary(t, s, a, cfg).concat(EVL.compararVelocidad(t, sv, sa), EVL.compararDestinos(t, dst));
+      errs.push(...dst.errores);
+      const cl = Object.entries(a.clases).sort((p, q) => q[1] - p[1]).map(([k, v]) => `${k.replace(/^object--|^construction--/, '')} ×${v}`).join(', ') || 'ninguna';
+      h += `<div class="evf"><div class="evrow"><b>Tramo ${i + 1}</b><span class="pts">${t.long} m · ${esc([t.lev && t.lev.org, t.lev && t.lev.usr].filter(Boolean).join(' · '))}</span></div>`
+        + cmp.map((f) => { if (f.ok !== null) { comparables++; if (f.ok) aciertos++; } filas.push([i + 1, t.long, f.campo, f.manual, f.sistema, f.ok === null ? 'no comparable' : f.ok ? 'coincide' : 'difiere', cl]); return `<div class="hint" style="margin:0">${f.ok === null ? '➖' : f.ok ? '✅' : '❌'} <b>${esc(f.campo)}</b>: a mano «${esc(f.manual)}» · sistema «${esc(f.sistema)}»</div>`; }).join('')
+        + `<div class="hint" style="margin:0">Clases cercanas (≤ ${cfg.radioM} m): ${esc(cl)}</div>`
+        + `<div class="hint" style="margin:0">Biciestacionamientos de Mapillary a ≤ ${cfg.destinosRadioM} m: ${a.bicis}${a.biciMinM !== null ? ` (el más cercano a ${Math.round(a.biciMinM)} m)` : ''}</div>`
+        + `<div class="hint" style="margin:0">Señales de límite de velocidad a ≤ ${cfg.velRadioM} m: ${Object.entries(sa.limites).map(([v, n]) => `${v} km/h ×${n}`).join(', ') || 'ninguna'} (otras señales: ${sa.otras})</div></div>`;
+    }
+  } catch (err) { out.innerHTML = `<p class="hint">No se pudo consultar Mapillary: ${esc(err.message)}</p>`; return; }
+  const avisos = [...new Set(errs)];
+  out.innerHTML = `<div class="hint"><b>${aciertos} de ${comparables}</b> comparaciones coinciden (${lista.length} tramos). Con tan pocos tramos esto es una primera impresión, no una medida de confiabilidad.</div>` + (avisos.length ? `<div class="hint">⚠️ ${avisos.map(esc).join('<br>⚠️ ')}</div>` : '') + h
+    + '<div class="row" style="margin-top:6px"><button id="evMlyCsv" type="button">Descargar comparación (CSV)</button></div>';
+  $('evMlyCsv').addEventListener('click', () => {
+    const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+    download('comparacion_mapillary.csv', '\ufeff' + [['tramo', 'long_m', 'campo', 'a_mano', 'sistema', 'resultado', 'clases_cercanas'], ...filas].map((r) => r.map(q).join(',')).join('\n'), 'text/csv;charset=utf-8');
+  });
+}
+// ---- «Sugerir en el tramo seleccionado»: qué se busca se elige con casillas (solo administración) ----
+const SUG_ITEMS = [
+  { k: 'luminarias', t: 'Luminarias (Mapillary)' },
+  { k: 'velocidad', t: 'Señales de límite de velocidad (Mapillary)' },
+  { k: 'biciestacionamiento', t: 'Biciestacionamientos (Mapillary, OSM)' },
+  { k: 'hospital', t: 'Hospitales (DENUE)' },
+  { k: 'escuela', t: 'Escuelas (DENUE)' },
+  { k: 'comercio', t: 'Comercios (DENUE)' },
+  { k: 'parque', t: 'Parques o áreas verdes (OSM)' }
+];
+EV.sugOpc = Object.fromEntries(SUG_ITEMS.map((i) => [i.k, true]));   // por defecto se busca todo
+EV.sugHtml = ''; EV.sugWork = false;
+function sugHtml() {
+  return '<div class="evsug">' + SUG_ITEMS.map((i) => `<label class="chk"><input type="checkbox" data-evsugk="${i.k}"${EV.sugOpc[i.k] ? ' checked' : ''}> ${esc(i.t)}</label>`).join('')
+    + `<div id="evSugOut" class="hint${EV.sugWork ? ' proc' : ''}" style="margin:0"${EV.sugHtml ? '' : ' hidden'}>${EV.sugHtml}</div></div>`;
+}
+// trabajando = true: texto de proceso (amarillo); false: resultado (formato normal)
+function sugMostrar(html, trabajando) {
+  EV.sugHtml = html; EV.sugWork = !!trabajando;
+  const el = $('evSugOut'); if (!el) return;
+  el.innerHTML = html; el.hidden = !html; el.classList.toggle('proc', !!trabajando);
+}
+async function mlySugerir() {
+  if (EV.sugRun) { EV.sugRun.cancel = true; EV.sugRun = null; sugMostrar('Búsqueda cancelada.', false); return; }   // segundo clic = cancelar
+  const t = EV.tramos.find((x) => x.id === EV.sel), cfg = mlyCfg(), o = EV.sugOpc;
+  if (!t) return;
+  const dKeys = ['hospital', 'escuela', 'comercio', 'parque', 'biciestacionamiento'].filter((k) => o[k]);
+  const quiereObj = o.luminarias || o.biciestacionamiento;
+  if (!quiereObj && !o.velocidad && !dKeys.length) { sugMostrar('Marca al menos un objeto para buscar.', false); return; }
+  const mismo = () => EV.sel === t.id;
+  const run = { cancel: false }; EV.sugRun = run;
+  try {
+    let a = EVL.analizarMapillary(t, [], cfg), s = EVL.sugerirMapillary(a, cfg);
+    if (quiereObj) {
+      if (mismo()) sugMostrar('Buscando objetos en Mapillary…', true);
+      a = EVL.analizarMapillary(t, await mlyPuntosDe(t, Math.max(cfg.radioM, cfg.destinosRadioM)), cfg); s = EVL.sugerirMapillary(a, cfg);
+      if (run.cancel) return;
+    }
+    let dst = { presentes: [], errores: [] };
+    if (dKeys.length) { if (mismo()) sugMostrar('Buscando destinos cercanos (OSM, DENUE)…', true); dst = await destinosDe(t, a); if (run.cancel) return; }
+    let sv = { velocidad: null, razon: '' };
+    if (o.velocidad) { if (mismo()) sugMostrar('Buscando señales de velocidad en Mapillary…', true); { const pv = await mlyPuntosDe(t, cfg.velRadioM, 'traffic_sign'); if (run.cancel) return; sv = EVL.sugerirVelocidad(EVL.analizarSenales(t, pv, cfg), cfg); } }
+    if (run.cancel) return;
+    if (!o.luminarias) s.alumbrado = null;
+    s.infra = null; s.bolardos = null;   // los bolardos / separadores ya no se sugieren
+    const pres = dst.presentes.filter((k) => o[k]);
+    const llenos = EVL.aplicarSugerenciasMapillary(t, s, evHoy(), { presentes: pres }, o.velocidad ? sv : null);
+    const partes = [];
+    if (o.luminarias) partes.push(`${a.luces} luminaria(s) a ≤ ${cfg.radioM} m`);
+    if (dKeys.length) partes.push(`destinos a ≤ ${cfg.destinosRadioM} m: ${pres.length ? esc(pres.map((k) => EVL.etiquetaValor('destinos', [k])).join(', ')) : 'ninguno encontrado'}`);
+    // desglose por fuente: cuántos elementos halló cada una (null = no se consultó o falló)
+    let desglose = '';
+    const dcfg = dstCfg();
+    if (dKeys.length && dst.ev) {
+      const n = (v) => (v === null || v === undefined ? 'no consultado' : v);
+      desglose = '<br><b>Detalle por fuente</b> (elementos a ≤ ' + cfg.destinosRadioM + ' m):<br>' + dKeys.map((k) => {
+        const e = dst.ev[k], tot = [e.osm, e.denue, e.mly].reduce((x, v) => x + (v || 0), 0);
+        const regla = { osm: (dcfg.osm[k] || []).length > 0, denue: (dcfg.denue[k] || []).length > 0, mly: k === 'biciestacionamiento' };   // NA = la fuente no tiene regla para este objeto
+        const v = (f) => (regla[f] ? n(e[f]) : 'NA');
+        const fu = [`OSM: ${v('osm')}`, `DENUE: ${v('denue')}`];
+        if (regla.mly) fu.push(`Mapillary: ${v('mly')}`);   // Mapillary solo aporta biciestacionamientos
+        return `• ${esc(EVL.etiquetaValor('destinos', [k]))}: ${fu.join(' · ')} (total ${tot})`;
+      }).join('<br>') + '<br>';
+    }
+    if (o.velocidad) partes.push('velocidad: ' + (sv.velocidad ? esc(EVL.etiquetaValor('velocidad', sv.velocidad)) : 'sin sugerencia (' + esc(sv.razon) + ')'));
+    let txt = partes.join('; ') + '. ' + desglose;
+    if (dst.errores.length) txt += '⚠️ ' + dst.errores.map(esc).join(' · ') + '. ';
+    txt += llenos.length ? 'Se sugirió: ' + esc(llenos.join(', ')) + ' (confírmalo en la ficha).'
+      : (o.luminarias && s.razon ? 'Sin sugerencia: ' + esc(s.razon) + '.' : 'No se llenó nada: los campos ya tenían captura.');
+    if (mismo()) sugMostrar(txt, false);
+    if (llenos.length) { if (mismo()) guardarTramo(t); else { EV.edits[t.id] = { datos: t.datos, fuera: !!t.fuera, riesgo: !!t.riesgo, nota: t.nota || '' }; evSave(); renderEval(); } }
+  } catch (err) { if (!run.cancel && mismo()) sugMostrar('No se pudo consultar: ' + esc(err.message), false); }
+  finally { if (EV.sugRun === run) EV.sugRun = null; }
+}
+
+// ---- cajas flotantes de ayuda (solo administración): aparecen al dejar el cursor un momento sobre un botón ----
+function iniciarAyudas() {
+  for (const id of ['kmNote', 'evalGenHint', 'evMlyHint', 'admHint']) { const el = $(id); if (el) el.hidden = true; }   // sus textos pasan a las cajas flotantes
+  $('evExpSec').hidden = true; $('evExpVid').hidden = true;
+  const hint = (id) => () => $(id).textContent;
+  const TIPS = [
+    ['#countBtn', () => 'Suma los kilómetros de los levantamientos visibles en el mapa, con los filtros de fecha activados; los tramos empalmados se cuentan una sola vez. ' + $('kmNote').textContent],
+    ['#cClear', 'Borra las fechas personalizadas y vuelve a activar los filtros predefinidos.'],
+    ['#expCsv', 'Descarga en CSV la lista de levantamientos que se ven en el mapa (secuencia, usuario, organización, fecha y km).'],
+    ['#expGeo', 'Descarga en GeoJSON las líneas de los levantamientos que se ven en el mapa.'],
+    ['#expCsv2', 'Descarga en CSV todos los tramos de la evaluación (sin los eliminados), con los datos de su ficha y del levantamiento de origen.'],
+    ['#expGeo2', 'Descarga en GeoJSON todos los tramos de la evaluación (sin los eliminados), con los datos de su ficha y del levantamiento de origen.'],
+    ['#refreshBtn', () => 'Vuelve a descargar de Mapillary los datos del área visible del mapa. ' + $('admHint').textContent],
+    ['#diagBtn', 'Prueba la conexión con Mapillary (tiles, nombres de usuario, fotos cercanas) y muestra un registro; cópialo si algo no cuadra.'],
+    ['[data-copy]', 'Copia al portapapeles la línea lista para pegarla en config.js.'],
+    ['#evalGen', hint('evalGenHint')],
+    ['#evalExport, #evalExport2', 'Descarga el archivo de la evaluación con todos los tramos, divisiones y eliminaciones. Colócalo junto a index.html para publicarlo.'],
+    ['#evalUndoDel', 'Regresa a la evaluación el último tramo eliminado en este navegador.'],
+    ['#evalClear', 'Borra los cambios guardados como borrador en este navegador y recarga la página.'],
+    ['#evMlyProbar', hint('evMlyHint')],
+    ['#metBtn', 'Abre la ventana con la metodología de la evaluación.'],
+    ['#btnClose', 'Cierra el visor de imágenes y vuelve al mapa completo.'],
+    ['#btnSwap', 'Intercambia el mapa y el visor de imágenes (cuál va grande y cuál en el recuadro).'],
+    ['#btnTT', 'Abre en la web de Mapillary la herramienta para comparar levantamientos de distintas fechas en el mismo sitio.'],
+    ['[data-evclose]', 'Cierra la ficha del tramo.'],
+    ['[data-evnext]', 'Salta al tramo pendiente (sin clasificar, sin evaluar o en proceso) más cercano al actual y abre su video.'],
+    ['[data-evdel]', 'Quita el tramo de la evaluación y de los promedios; se muestra como línea rosa punteada y se puede deshacer.'],
+    ['[data-evsplit]', 'Parte el tramo en dos en el punto del mapa que elijas; ambas partes heredan lo capturado, marcado como heredado.'],
+    ['[data-evpaint]', 'Copia todos los datos de evaluación de este tramo para pegarlos en el siguiente tramo que selecciones.'],
+    ['[data-evsug]', 'Consulta Mapillary, OSM y DENUE para este tramo y llena solo los campos vacíos como sugerencia por confirmar. Solo busca lo que esté marcado en las casillas de abajo.'],
+    ['[data-evrev]', 'Quita la marca de «heredado» de los datos de este tramo, dándolos por revisados.'],
+    ['[data-evrestore]', 'Devuelve el tramo eliminado a la evaluación.'],
+    ['#evMlyCsv', 'Descarga en CSV la comparación entre lo capturado a mano y lo que sugiere el sistema.'],
+    ['#tabVideo', 'Muestra los levantamientos en video de Mapillary y sus kilómetros.'],
+    ['#tabEval', 'Muestra la evaluación de ciclovías por tramos.'],
+    ['[data-evc]', 'Convierte la sugerencia automática en dato confirmado, para que cuente en el puntaje.']
+  ];
+  for (const id of ['btnClose', 'btnSwap', 'btnTT']) $(id).removeAttribute('title');   // se reemplazan por las cajas flotantes
+  const box = document.createElement('div'); box.className = 'tipflot'; document.body.appendChild(box);
+  let timer = 0, cur = null, px = 0, py = 0;
+  const ocultar = () => { clearTimeout(timer); timer = 0; cur = null; box.style.display = 'none'; };
+  const poner = () => {
+    const w = box.offsetWidth, h = box.offsetHeight; let x = px + 14, y = py + 18;
+    if (x + w > innerWidth - 8) x = Math.max(8, innerWidth - w - 8);
+    if (y + h > innerHeight - 8) y = Math.max(8, py - h - 12);
+    box.style.left = x + 'px'; box.style.top = y + 'px';
+  };
+  document.addEventListener('mouseover', (e) => {
+    px = e.clientX; py = e.clientY;
+    let hit = null;
+    for (const [sel, t] of TIPS) { const m = e.target.closest && e.target.closest(sel); if (m) { hit = { m, t }; break; } }
+    if (!hit) return ocultar();
+    if (hit.m === cur) return;
+    ocultar(); cur = hit.m;
+    timer = setTimeout(() => { const t = typeof hit.t === 'function' ? hit.t() : hit.t; if (!t) return; box.textContent = t; box.style.display = 'block'; poner(); }, 900);
+  });
+  document.addEventListener('mousemove', (e) => { px = e.clientX; py = e.clientY; });
+  document.addEventListener('mousedown', ocultar);
+  document.documentElement.addEventListener('mouseleave', ocultar);
+}
+
+// ---- brocha: copia todos los datos de evaluación de un tramo y los pega en el siguiente tramo que se seleccione ----
+function modoBrocha() { map.getContainer().classList.toggle('pintando', !!EV.brocha); }
+function alternarBrocha() {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  if (EV.brocha) { EV.brocha = null; modoBrocha(); EV.msg = 'Pegado de propiedades cancelado.'; renderEval(); showFicha(t, true); return; }
+  if (!Object.keys(t.datos || {}).length) { $('evalAdmNote').textContent = 'Este tramo no tiene datos de evaluación que copiar.'; return; }
+  EV.dividiendo = null; modoDivision();
+  EV.brocha = { de: t.id, datos: JSON.parse(JSON.stringify(t.datos)) };
+  modoBrocha(); EV.msg = 'Propiedades copiadas. Haz clic en el tramo donde quieras pegarlas (Esc cancela).';
+  renderEval(); showFicha(t, true);
+}
+// Reemplaza los datos del tramo destino por los copiados (la nota y «ya no existe» no se tocan). Devuelve false si se cancela.
+function pegarPropiedades(t) {
+  const b = EV.brocha; EV.brocha = null; modoBrocha();
+  if (Object.keys(t.datos || {}).length && !confirm('Este tramo ya tiene datos de evaluación. ¿Reemplazarlos con las propiedades copiadas?')) { EV.msg = 'Pegado cancelado.'; renderEval(); showFicha(t, true); return false; }
+  t.datos = JSON.parse(JSON.stringify(b.datos));
+  EV.msg = `Propiedades pegadas en el tramo de ${t.long} m.`;
+  guardarTramo(t); return true;
+}
+
+// ---- dividir tramos ----
+function modoDivision() { map.getContainer().classList.toggle('cortando', !!EV.dividiendo); evCutLayer.clearLayers(); }
+function alternarDivision() {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  EV.brocha = null; modoBrocha();
+  EV.dividiendo = EV.dividiendo === t.id ? null : t.id;
+  modoDivision(); showFicha(t, true);
+}
+const CORTE_PX = 28;   // distancia máxima (px) entre el cursor y el tramo para poder cortar
+function tramoACortar() { return EV.dividiendo ? EV.tramos.find((x) => x.id === EV.dividiendo) : null; }
+function cercaDelTramo(t, e) {
+  const r = EVL.proyectarEn(t.g, [e.latlng.lat, e.latlng.lng]);
+  return r && map.latLngToContainerPoint(r.q).distanceTo(e.containerPoint) <= CORTE_PX ? r : null;
+}
+if (ADMIN) {
+  map.on('mousemove', (e) => { const t = tramoACortar(); if (!t) return; if (cercaDelTramo(t, e)) previsualizarCorte(t, e.latlng); else evCutLayer.clearLayers(); });
+  map.on('mouseout', () => evCutLayer.clearLayers());
+  map.on('click', (e) => { const t = tramoACortar(); if (t && cercaDelTramo(t, e)) dividirEn(t, e.latlng); });
+}
+function previsualizarCorte(t, ll) {
+  const r = EVL.proyectarEn(t.g, [ll.lat, ll.lng]); evCutLayer.clearLayers();
+  if (r) L.circleMarker(r.q, { radius: 7, color: '#ffffff', weight: 3, fillColor: '#d6336c', fillOpacity: 1, interactive: false, renderer: canvas }).addTo(evCutLayer);
+}
+function dividirEn(t, ll) {
+  const d = EVL.dividir(t, [ll.lat, ll.lng]);
+  if (!d) { $('evalAdmNote').textContent = `No se puede dividir ahí: cada parte debe medir al menos ${EVL.MIN_DIVISION} m.`; return; }
+  if (!confirm(`¿Dividir «${evNombre(t)}» en este punto?\nQuedan dos tramos (${d.a.long} m y ${d.b.long} m); ambos heredan lo ya capturado, marcado como heredado.`)) return;
+  const i = EV.tramos.indexOf(t); EV.tramos.splice(i, 1, d.a, d.b);
+  delete EV.edits[t.id];
+  for (const h of [d.a, d.b]) EV.edits[h.id] = { datos: h.datos, fuera: !!h.fuera, riesgo: !!h.riesgo, nota: h.nota || '' };
+  EV.draftCortes.push({ id: t.id, p: d.p, f: evHoy() });
+  EV.dividiendo = null; modoDivision(); evSave();
+  EV.msg = `Tramo dividido en ${d.a.long} m y ${d.b.long} m. Estás viendo la primera mitad; toca la otra en el mapa para revisarla.`;
+  renderEval(); showFicha(d.a, true);
+}
+// ---- restaurar tramos eliminados (líneas rosa punteadas) ----
+// Se hace clic en una línea rosa para seleccionarla y luego en «Restaurar tramo»: deja de estar eliminada y vuelve a la evaluación.
+const evElimVisibles = () => EV.eliminados.filter((x) => !EV.draftRest.some((r) => r.id === x.id)).concat(EV.draftElim);
+function seleccionarEliminado(e) {
+  activarPestana('eval');
+  EV.sel = null; EV.dividiendo = null; modoDivision(); EV.selElim = e;
+  evSelLayer.clearLayers();
+  const o = { interactive: false, renderer: canvas };
+  L.polyline(e.g, { ...o, color: '#ffffff', weight: 11, opacity: 0.95 }).addTo(evSelLayer);
+  L.polyline(e.g, { ...o, color: '#d6336c', weight: 6, opacity: 1 }).addTo(evSelLayer);
+  const l = e.lev || (e.t && e.t.lev) || {}, km = EVL.longitud(e.g) / 1000;
+  const el = $('evalFicha');
+  el.innerHTML = `<div class="evrow"><b>Tramo eliminado</b><button data-evclose type="button" aria-label="Cerrar ficha">✕</button></div>`
+    + `<div class="hint" style="margin:0">${fmt(km, 2)} km${e.f ? ' · eliminado el ' + esc(e.f) : ''}<br>${l.t0 ? fmtDate(l.t0) : 'Sin fecha'}${l.org || l.usr ? '<br>' + esc([l.org, l.usr].filter(Boolean).join(' · ')) : ''}</div>`
+    + `<div class="evctl"><button type="button" data-evrestore data-fid="restore">Restaurar tramo ${evKbdAcc('restaurar')}</button></div>`;
+  el.hidden = false; el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function restaurarEliminado() {
+  const e = EV.selElim; if (!e) return;
+  let t = e.t;
+  const j = EV.draftElim.indexOf(e);
+  if (j >= 0) EV.draftElim.splice(j, 1);                      // eliminado en este navegador: basta con quitarlo del borrador
+  else {                                                      // eliminado ya publicado en evaluacion.js: se anota para quitarlo al descargar
+    const r6 = (n) => Math.round(n * 1e6) / 1e6;
+    t = { id: e.id, calle: '', hw: '', sug: '', long: Math.round(EVL.longitud(e.g)), g: e.g, mid: EVL.puntoMedio(e.g).map(r6), lev: e.lev, datos: {}, fuera: false, riesgo: false, nota: '' };
+    EV.draftRest.push({ id: e.id, t });
+  }
+  if (!t.datos) t.datos = {};
+  EV.tramos.push(t); EV.edits[t.id] = { datos: t.datos, fuera: !!t.fuera, riesgo: !!t.riesgo, nota: t.nota || '' };
+  EV.selElim = null; evSave();
+  EV.msg = 'Tramo restaurado.'; renderEval(); showFicha(t, true);
+}
+function revisarHeredados() {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  for (const k of Object.keys(t.datos)) delete t.datos[k].h;
+  guardarTramo(t);
+}
+function eliminarTramo() {
+  const t = EV.tramos.find((x) => x.id === EV.sel); if (!t) return;
+  if (!confirm(`¿Eliminar este tramo (${t.long} m)? Se quita de la evaluación y de los promedios y se muestra como línea rosa punteada (puedes ocultarla con la casilla de tramos eliminados). Puedes deshacerlo con «Deshacer última eliminación». Si vuelves a generar tramos, seguirá eliminado.`)) return;
+  const i = EV.tramos.indexOf(t); EV.tramos.splice(i, 1); delete EV.edits[t.id];
+  EV.draftElim.push({ id: t.id, sec: t.lev && t.lev.sec, g: t.g, f: evHoy(), lev: t.lev, t });
+  EV.dividiendo = null; modoDivision(); cerrarFicha(); evSave();
+  EV.msg = 'Tramo eliminado.'; renderEval();
+}
+function deshacerEliminacion() {
+  const d = EV.draftElim.pop(); if (!d) return;
+  EV.tramos.push(d.t); EV.edits[d.t.id] = { datos: d.t.datos, fuera: !!d.t.fuera, riesgo: !!d.t.riesgo, nota: d.t.nota || '' };
+  evSave(); EV.msg = 'Eliminación deshecha.'; renderEval(); showFicha(d.t, true);
+}
+const evTodosEliminados = () => EV.eliminados.filter((x) => !EV.draftRest.some((r) => r.id === x.id)).concat(EV.draftElim.map((d) => ({ id: d.id, sec: d.sec, g: d.g, f: d.f, lev: d.lev })));
+const evTodosCortes = () => EV.cortes.concat(EV.draftCortes.map((c) => ({ p: c.p, f: c.f })));
+
+async function generarTramos() {
+  const btn = $('evalGen'), sel = $('evalZone').value, n1 = $('evalAdmNote'), n2 = $('evGenNote');
+  const nota = { set textContent(v) { n1.textContent = v; n2.textContent = v; }, get textContent() { return n1.textContent; }, classList: { add(c) { n1.classList.add(c); n2.classList.add(c); }, remove(c) { n1.classList.remove(c); n2.classList.remove(c); } } };   // el avance se ve en esta sección y en la pestaña Evaluación
+  let b, nombre;
+  if (sel === 'vista') { const m = map.getBounds(); b = [m.getWest(), m.getSouth(), m.getEast(), m.getNorth()]; nombre = 'Área visible'; }
+  else { const z = (CFG.zonas || [])[+sel]; if (!z) return; b = z.limites; nombre = z.nombre; }
+  if (tilesFor(b).length > CONFIG.MAX_TILES || (b[2] - b[0]) * (b[3] - b[1]) > 0.3) { nota.textContent = 'El área es muy grande. Acerca el mapa o usa una zona más pequeña.'; return; }
+  btn.disabled = true;
+  try {
+    nota.textContent = 'Cargando los levantamientos de la zona…'; nota.classList.add('proc');
+    await requestLoad([b]);
+    const seqs = [...S.seqs.values()].filter((s) => inScope(s) && passFilters(s)).map((s) => { const og = matchOrg(s); return { id: s.id, t0: s.t0, creator: userName(s), org: og ? og.nombre : (s.org ? 'Organización ' + s.org : ''), parts: s.parts }; });
+    const filtros = customOn() ? 'fechas personalizadas: ' + (CUSTOM.from || 'sin inicio') + ' a ' + (CUSTOM.to || 'sin fin') : (FILT.length ? 'filtros: ' + (FILT.filter((f) => f.on).map((f) => f.titulo).join(', ') || 'ninguno') : 'sin filtros de fecha');
+    if (!seqs.length) { nota.textContent = `No hay levantamientos de tus usuarios u organizaciones con los filtros de fecha activados (${filtros}).`; return; }
+    nota.textContent = 'Calculando tramos…'; nota.classList.add('proc');
+    await new Promise((r) => setTimeout(r, 30));
+    const r = EVL.generar({ seqs, existentes: EV.tramos, zona: nombre, limites: b, cortes: evTodosCortes(), eliminados: evTodosEliminados() });
+    EV.tramos = r.ev.tramos; EV.gen = r.ev.generado; EV.zona = nombre; EV.base = r.ev.generado; EV.edits = {}; EV.cortes = r.ev.cortes; EV.eliminados = r.ev.eliminados; EV.draftElim = []; EV.draftCortes = []; EV.draftRest = []; EV.descartados = 0; EV.sinDescargar = true;
+    if (!EV.titulo) EV.titulo = nombre;
+    if (!EV.ciudad) EV.ciudad = evCiudadDeZona(b, nombre, sel === 'vista');
+    evSave(); cerrarFicha();
+    EV.mode = 'antiguedad'; $('evalEdad').checked = true;
+    const st = r.stats;
+    EV.msg = `Listo: ${st.tramos} tramos (${fmt(st.km, 1)} km) de ${st.usados} levantamientos (${filtros}).${st.fuera ? ` ${st.fuera} levantamientos cargados no tocan la zona.` : ''} Cada tramo es un levantamiento entero: córtalos con «Dividir este tramo…» y quita lo que sobre con «Eliminar este tramo». Divisiones reaplicadas: ${st.cortes}${st.cortesSinAplicar ? ` (${st.cortesSinAplicar} no se pudieron aplicar)` : ''}. Eliminaciones reaplicadas: ${st.eliminados}${st.eliminadosSinAplicar ? ` (${st.eliminadosSinAplicar} no encontraron su tramo)` : ''}. Datos de tramos anteriores traspasados por posición: ${st.traspasados}${st.conservados ? `; ${st.conservados} tramo(s) previos con captura se conservan como obsoletos` : ''}. Descarga evaluacion.js y colócalo junto a index.html.`;
+    renderEval(); n2.textContent = n1.textContent;
+  } catch (e) { nota.textContent = 'Error: ' + e.message; }
+  finally { btn.disabled = false; nota.classList.remove('proc'); }
+}
+function exportEval() {
+  if (!EV.tramos.length) { $('evalAdmNote').textContent = $('evGenNote').textContent = 'No hay tramos para descargar. Genera primero.'; return; }
+  const gen = new Date().toISOString();
+  const nombreArchivo = ((EV.item && EV.item.archivo) || 'evaluacion.js').split('?')[0].split('/').pop();
+  download(nombreArchivo, EVL.aTexto({ version: 1, generado: gen, zona: EV.zona, titulo: EV.titulo, ciudad: EV.ciudad, criterios: EV.criterios, cortes: evTodosCortes(), eliminados: evTodosEliminados(), tramos: EV.tramos }), 'text/javascript;charset=utf-8');
+  EV.sinDescargar = false; renderEval();
+}
+
+// ---- exportar la evaluación (botones de la pestaña «Evaluación») ----
+// Una fila / un Feature por tramo, con los datos de su ficha y los del levantamiento de origen. Siempre salen todos los tramos
+// (sin importar qué capas estén ocultas con el ojito) y nunca los tramos eliminados: esos ya no están en EV.tramos.
+function evFilaExport(t) {
+  const l = t.lev || {}, p = EVL.puntaje(t), est = EVL.estadoDe(t), g = EVL.grupoDe(t), conPts = est === 'evaluado' || est === 'en proceso';
+  const rd = (n) => (n === null || n === undefined ? '' : Math.round(n * 100) / 100);
+  const orig = (k) => { const d = t.datos && t.datos[k]; return d ? d.o : ''; };
+  const val = (k) => { const v = EVL.dato(t, k); return v === undefined ? '' : EVL.etiquetaValor(k, v); };
+  const f = {
+    tramo: t.id, secuencia: l.sec || '', usuario: l.usr || '', organizacion: l.org || '',
+    fecha_levantamiento: l.t0 ? new Date(l.t0).toISOString() : '', long_m: t.long,
+    lat_medio: t.mid ? t.mid[0] : '', lng_medio: t.mid ? t.mid[1] : '',
+    estado: est, clasificacion: est === 'evaluado' ? evTitulo(g) : '', puntaje_total: est === 'evaluado' ? rd(p.total) : '',
+    pts_seguridad: conPts ? rd(p.cat.seguridad.pts) : '', pts_usabilidad: conPts ? rd(p.cat.usabilidad.pts) : '', pts_confort: conPts ? rd(p.cat.confort.pts) : '',
+    campos_faltantes: est === 'en proceso' ? p.faltan.length : '',
+    ubicacion: val('ubicacion'), ubicacion_origen: orig('ubicacion')
+  };
+  const inf = EVL.INFRA.find((x) => x.k === EVL.infraDe(t));
+  f.infraestructura = inf ? inf.t : ''; f.infraestructura_pts = rd(p.campos.tipo); f.infraestructura_origen = orig('tipo');
+  const simple = (k) => { f[k] = val(k); f[k + '_pts'] = rd(p.campos[k]); f[k + '_origen'] = orig(k); };
+  const multi = (k, pre) => {
+    const v = EVL.dato(t, k);
+    for (const o of Object.keys(EVL.CAMPO[k].op)) f[pre + o] = Array.isArray(v) ? (v.includes(o) ? 1 : 0) : '';
+    f[k + '_pts'] = rd(p.campos[k]); f[k + '_origen'] = orig(k);
+  };
+  for (const k of ['velocidad', 'fachadas']) simple(k);
+  multi('destinos', 'destino_');
+  for (const k of ['actividad_nocturna', 'alumbrado', 'convivencia', 'arbolado', 'superficie']) simple(k);
+  multi('obstaculos', 'obstaculo_');
+  simple('estacionamiento');
+  f.riesgo_criminalidad = t.riesgo ? 1 : 0; f.ya_no_existe = t.fuera ? 1 : 0; f.obsoleto = t.obsoleto ? 1 : 0; f.nota = t.nota || '';
+  return f;
+}
+function evExportBase() { return ((EV.item && EV.item.archivo) || 'evaluacion').split('?')[0].split('/').pop().replace(/\.js$/i, ''); }
+function evSinTramos() {
+  if (EV.tramos.length) return false;
+  setStatus('No hay tramos de evaluación para descargar.', true); setTimeout(() => setStatus(''), 4000);
+  return true;
+}
+function exportarEvalCsv() {
+  if (evSinTramos()) return;
+  const filas = EV.tramos.map(evFilaExport), cols = Object.keys(filas[0]);
+  const q = (v) => (typeof v === 'number' ? String(v) : '"' + String(v).replace(/"/g, '""') + '"');
+  download(evExportBase() + '.csv', '\ufeff' + [cols.map(q).join(','), ...filas.map((r) => cols.map((c) => q(r[c])).join(','))].join('\n'), 'text/csv;charset=utf-8');
+}
+function exportarEvalGeo() {
+  if (evSinTramos()) return;
+  const features = EV.tramos.filter((t) => t.g && t.g.length > 1).map((t) => {
+    const props = evFilaExport(t);
+    for (const k of Object.keys(props)) if (props[k] === '') props[k] = null;
+    return { type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: t.g.map(([lat, lng]) => [lng, lat]) } };
+  });
+  download(evExportBase() + '.geojson', JSON.stringify({ type: 'FeatureCollection', features }), 'application/geo+json');
+}
+
+// ---------- arranque ----------
+$('title').textContent = CFG.titulo || 'Ciclovisor';
+$('subtitle').textContent = (CFG.subtitulo || '').replace('{organizaciones}', ORGS.map((o) => o.nombre).join(',\n') || '—');
+document.title = CFG.titulo || 'Ciclovisor';
+// Imagen del panel (config.js → imagenPanel). Sin ruta se conserva el espacio reservado.
+(function () {
+  const ip = CFG.imagenPanel || {}, ruta = String(ip.ruta || '').trim(), img = $('logoImg');
+  if (!ruta) return;
+  img.alt = ip.alt || '';
+  img.style.maxHeight = (Number(ip.alto) || 120) + 'px';
+  img.onload = () => { img.hidden = false; $('logo').classList.add('con-img'); document.querySelector('.panel').classList.add('con-logo'); };
+  img.onerror = () => { img.hidden = true; document.querySelector('.panel').classList.remove('con-logo'); log('No se pudo cargar la imagen del panel: ' + ruta); };
+  img.src = ruta;
+})();
+// Iconito de la pestaña del navegador (config.js → iconoPestana).
+(function () {
+  const ruta = String(CFG.iconoPestana || '').trim(); if (!ruta) return;
+  let l = document.querySelector('link[rel~="icon"]');
+  if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); }
+  l.href = ruta;
+})();
+// Ventanas emergentes (config.js → ventanaRed y ventanaMetodologia), creadas desde aquí.
+// Texto de las ventanas: párrafos separados por línea en blanco; «## » = subtítulo; líneas con «- » = lista; **negritas**; [texto](enlace).
+function textoVentana(txt) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:|[^:]*$)/i.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : m));
+  const out = []; let lista = false, par = [];
+  const cierraPar = () => { if (par.length) { out.push('<p>' + par.map(inline).join('<br>') + '</p>'); par = []; } };
+  const cierraLista = () => { if (lista) { out.push('</ul>'); lista = false; } };
+  for (const l of txt.split('\n')) {
+    if (!l.trim()) { cierraPar(); cierraLista(); continue; }
+    if (/^##\s+/.test(l)) { cierraPar(); cierraLista(); out.push('<h3>' + inline(l.replace(/^##\s+/, '')) + '</h3>'); continue; }
+    if (/^-\s+/.test(l)) { cierraPar(); if (!lista) { out.push('<ul>'); lista = true; } out.push('<li>' + inline(l.replace(/^-\s+/, '')) + '</li>'); continue; }
+    cierraLista(); par.push(l);
+  }
+  cierraPar(); cierraLista();
+  return out.join('');
+}
+function crearVentana(id, v, def, abridor) {
+  const m = document.createElement('div');
+  m.className = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-labelledby', id + 'T');
+  m.innerHTML = `<div class="modal-box"><button class="modal-x" type="button" aria-label="Cerrar">✕</button><h2 id="${id}T"></h2><div class="modal-txt"></div></div>`;
+  m.querySelector('h2').textContent = v.titulo || def.titulo;
+  const cuerpo = m.querySelector('.modal-txt'), texto = String(v.texto || def.texto);
+  cuerpo.innerHTML = textoVentana(texto);
+  document.body.appendChild(m);
+  const cerrar = () => { m.classList.remove('open'); abridor.focus(); };
+  abridor.addEventListener('click', (e) => { e.preventDefault(); m.classList.add('open'); m.querySelector('.modal-x').focus(); });
+  m.querySelector('.modal-x').addEventListener('click', cerrar);
+  m.addEventListener('click', (e) => { if (e.target === m) cerrar(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.classList.contains('open')) { e.stopImmediatePropagation(); cerrar(); } }, true);
+  return { texto, poner: (t) => { cuerpo.innerHTML = textoVentana(t); } };
+}
+// Ventana «Metodología»: el texto de config.js y, al final, los criterios de la evaluación elegida (campo «criterios» de su archivo).
+function metActualizar() {
+  if (!metWin) return;
+  const cr = EV.criterios || [];
+  metWin.poner(metWin.texto + (cr.length ? '\n\n## Criterios de esta evaluación' + (EV.titulo ? ' (' + EV.titulo + ')' : '') + '\n\nCriterios y particularidades que tomó la persona evaluadora en esta evaluación. La herramienta los permite, pero no son parte del manual ni aplican a otras evaluaciones.\n\n' + cr.map((x) => '- ' + x).join('\n') : ''));
+}
+crearVentana('red', CFG.ventanaRed || {}, { titulo: 'Red de ciclistas urbanos independientes de León (ReCUIL)', texto: 'Lorem ipsum dolor sit amet.' }, $('redLink'));
+{ const vv = CFG.ventanaVersion || {}; $('verLink').textContent = CFG.version || 'Versión 1.0.0';
+  crearVentana('ver', vv, { titulo: 'Versión 1.0.0 · Cambios realizados', texto: 'Lorem ipsum dolor sit amet.' }, $('verLink')); }
+metWin = crearVentana('met', CFG.ventanaMetodologia || {}, { titulo: 'Metodología', texto: 'Lorem ipsum dolor sit amet.' }, $('metBtn')); metActualizar();
+// Pestañas del panel y botones de exportar de la pestaña «Evaluación» (hacen lo mismo que los de «Video mapeos»).
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => activarPestana(b.dataset.tab)));
+$('expCsv2').addEventListener('click', exportarEvalCsv);
+$('expGeo2').addEventListener('click', exportarEvalGeo);
+$('adminBox').hidden = !ADMIN;
+renderFilters(); renderCards(); renderCities(); initEval(); if (ADMIN) iniciarAyudas();
+if (!CONFIG.TOKEN) setStatus('Falta el token en config.js.', true);
+else if (!window.VISOR_CONFIG) setStatus('No se encontró config.js junto a index.html.', true);
+else {
+  const first = (CFG.zonas || []).map((z) => z.limites).filter(Boolean);
+  const b = map.getBounds();
+  requestLoad([...first, [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]).then(() => scanCities()).catch((e) => log('Ciudades: ' + e.message));
+}
+locateUser();
+</script>
+</body>
+</html>
