@@ -94,10 +94,8 @@ window.VISOR_CONFIG = {
     { nombre: 'dsrtsndnts', id: '101974312048946' },
     { nombre: 'PaulGoni', id: '951083067130771' },
     { nombre: 'jesuscolcasdiaz', id: '1276871410763206' },
-    { nombre: 'puentecorral', id: '1470548850767879' }
-    //{ nombre: 'ankeric', id: '102518778654933' },
-    //{ nombre: 'richlv', id: '109833741245768' },
-    //{ nombre: 'bicyclize', id: '102909781952156' },
+    { nombre: 'puentecorral', id: '1470548850767879' },
+    { nombre: 'IntegradosLatam', id: '1098295335438173' }
 
   ],
 
