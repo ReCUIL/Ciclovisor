@@ -1114,7 +1114,7 @@ async function scanCities() {
   const sig = USERS.map((u) => u.id).join(',') + '|' + ORGS.map((o) => o.id).join(',');
   try {
     const c = JSON.parse(localStorage.getItem(CITY_KEY) || 'null');
-    if (c && c.sig === sig && Date.now() - c.t < 7 * 864e5) { CITIES.push(...c.cities); renderCities(); return; }
+    if (c && c.sig === sig && Date.now() - c.t < 7 * 864e5) { CITIES.push(...c.cities.sort((a, b2) => (a.pais || '\uffff').localeCompare(b2.pais || '\uffff', 'es') || a.ciudad.localeCompare(b2.ciudad, 'es'))); renderCities(); return; }
   } catch (_) {}
   const Z = 6, b = det.limites || [-118.5, -56, -34, 33], tiles = [];
   for (let x = lonToTile(b[0], Z); x <= lonToTile(b[2], Z); x++) for (let y = latToTile(b[3], Z); y <= latToTile(b[1], Z); y++) tiles.push([x, y]);
