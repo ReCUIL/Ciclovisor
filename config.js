@@ -27,14 +27,6 @@ window.VISOR_CONFIG = {
     texto: "La Red de ciclistas urbanos independientes de León (ReCUIL) es un colectivo de activistas de la movilidad creado en noviembre de 2022.\n\nPara contactar a la persona administradora de la página, escribe un correo a [recui.leon@gmail.com](mailto:recui.leon@gmail.com)."
   },
 
-  // Versión de la herramienta: aparece al final del pie del panel; al pulsarla se abre una ventana con los cambios.
-  // ventanaVersion.texto: mismo formato que ventanaRed. Pon la versión más reciente arriba.
-  version: 'Versión 1.0.0',
-  ventanaVersion: {
-    titulo: "Versión 1.0.0 · Primera edición",
-    texto: "## Versión 1.0.0 · diciembre de 2026\n\nPrimera edición pública del Ciclovisor.\n\n**Video mapeos**\n\n- Visor de los levantamientos en video de Mapillary de los usuarios y organizaciones de la red.\n- Filtros predefinidos por rango de fechas y fechas personalizadas.\n- Conteo de kilómetros mapeados, sin contar dos veces los tramos empalmados.\n- Descarga de los levantamientos en CSV y GeoJSON.\n\n**Evaluación de ciclovías**\n\n- Primera evaluación de la red ciclista de León, con tramos calificados según la metodología adaptada del manual de Mapasin y Estrategia Misión Cero.\n- Clasificación de los tramos por puntaje, con sus estados: no evaluable, en proceso, fuera de evaluación y sin clasificar.\n- Ficha de cada tramo con su puntaje por categoría (seguridad vial, usabilidad y confort).\n- Descarga de la evaluación en CSV y GeoJSON, con los datos de la ficha de cada tramo.\n- Ventana de metodología con los criterios del manual, las modificaciones hechas y los criterios de la persona evaluadora."
-  },
-
   // Vista inicial del mapa: [latitud, longitud] y nivel de zoom.
   mapa: { centro: [21.1074, -101.7159], zoom: 12 },
 
@@ -49,7 +41,7 @@ window.VISOR_CONFIG = {
   },
 
   // Ciudad que aparece por defecto en el menú de ciudades (usa la vista inicial de "mapa").
-  ciudadPrincipal: 'México, León',
+ ciudadPrincipal: 'México, León',
 
   // Evaluaciones de ciclovías disponibles (pestaña «Evaluación»). Una por ciudad, cada una en su archivo .js.
   // La primera de la lista es la que se abre por defecto. La página no puede listar la carpeta sola,
@@ -72,6 +64,35 @@ window.VISOR_CONFIG = {
   // plano y guarda el resultado 7 días en el navegador.
   // limites: [oeste, sur, este, norte]. Pon activa: false para desactivarla.
   deteccionCiudades: { activa: true, limites: [-118.5, -56, -34, 33] },
+
+  // Ciudades que agregas a mano al menú «Ciudad». Se muestran junto con las detectadas automáticamente; si una
+  // detectada cae en el mismo lugar que una tuya (el centro queda dentro de su zona), solo se muestra la tuya.
+  // nombre: texto del menú. centro: [latitud, longitud]. zoom: opcional (12 si se omite).
+  // filtros: opcional. Títulos de los filtros de fecha de «filtros» (más abajo) que quedan ACTIVADOS al elegir la ciudad
+  //   en el menú; los demás se desactivan y el rango de fechas personalizado se limpia. Solo se aplica al elegir la ciudad
+  //   en el menú (no al mover el mapa ni al abrir una evaluación): después puedes cambiar los filtros libremente.
+  //   Si se omite, los filtros se dejan como estén.
+  // Ejemplo: { nombre: 'Tacna, Perú', centro: [-18.0505, -70.2283], zoom: 14, filtros: ['2025-2027'] }
+  ciudades: [
+    { pais: 'México', ciudad: 'León', centro: [21.125062, -101.651815], zoom: 13, filtros: ['2025-2027']},
+    { pais: 'México', ciudad: 'Queretaro', centro: [20.621612, -100.422287], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Ciudad de México', centro: [19.397626, -99.133656], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Ciudad Juárez', centro: [31.671722, -106.4120], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Ensenada', centro: [31.841581, -116.5977], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Hermosillo', centro: [29.088432, -110.974977], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Puebla', centro: [19.043423, -98.207602], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Pachuca', centro: [20.096667, -98.767439], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Saltillo', centro: [25.442203, -100.979541], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Tijuana', centro: [32.495689, -116.957484], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'México', ciudad: 'Monterrey', centro: [25.674207, -100.317455], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'Aregentina', ciudad: 'Bahia Blanca', centro: [-38.712354, -62.257567], zoom: 13, filtros: ['2022-2024', '2025-2027']},
+    { pais: 'Perú', ciudad: 'Tacna', centro: [-18.0505, -70.2283], zoom: 13, filtros: ['2022-2024', '2025-2027'] },
+    { pais: 'Perú', ciudad: 'Arequipa', centro: [-16.405582, -71.535649], zoom: 13, filtros: ['2022-2024', '2025-2027'] },
+    { pais: 'Perú', ciudad: 'Lima', centro: [-12.017043, -77.009816], zoom: 13, filtros: ['2022-2024', '2025-2027'] },
+    { pais: 'Colombia', ciudad: 'Cali', centro: [3.408988, -76.522247], zoom: 13, filtros: ['2022-2024', '2025-2027'] },
+    { pais: 'Ecuador', ciudad: 'Quito', centro: [-0.193458, -78.451205], zoom: 13, filtros: ['2022-2024', '2025-2027'] },
+    { pais: 'Brasil', ciudad: 'Balneario Camboriú', centro: [-27.012595, -48.634659], zoom: 13, filtros: ['2022-2024', '2025-2027'] }
+  ],
 
   // Zonas que se cargan completas al abrir la página. Los kilómetros se
   // calculan sobre estas zonas y sobre lo que se vaya visitando en el mapa.

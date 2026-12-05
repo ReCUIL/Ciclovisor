@@ -174,6 +174,12 @@ tr.evoff td { opacity: .45; }
 tr.evoff td:first-child .evojo { opacity: 1; }
 .ev-riesgo { font-size: 18px; line-height: 24px; text-align: center; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 .org { cursor: help; }
+/* ---- reparto entre personas evaluadoras (solo administración) ---- */
+.repsw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+#repTabla button { width: auto; padding: 2px 8px; }
+#repTabla tr[data-rep] { cursor: pointer; }
+#repTabla tr.repact td { font-weight: 700; }
+.leaflet-container.repartiendo, .leaflet-container.repartiendo .leaflet-interactive { cursor: crosshair !important; }
 
 /* ---- solo vista de administrador ---- */
 :root { --proc: #c99400; }
@@ -219,7 +225,7 @@ tr.evoff td:first-child .evojo { opacity: 1; }
 
     <section data-pane="video">
       <h2>Ciudad</h2>
-      <select id="citySel" style="width:100%"><option value="home">León, México</option></select>
+      <select id="citySel" style="width:100%"><option value="" disabled hidden selected>Elige una ciudad</option></select>
       <p class="hint" id="cityNote"></p>
     </section>
 
@@ -266,9 +272,24 @@ tr.evoff td:first-child .evojo { opacity: 1; }
         <h2>Administración de la evaluación</h2>
         <label class="chk" style="display:block"><input type="checkbox" id="evalEdad"> Colorear los tramos por antigüedad (rojo: el más reciente · azul: el más antiguo)</label>
         <div class="row" style="margin-top:8px"><button id="evalExport">Descargar evaluacion.js</button><button id="evalUndoDel" disabled>Deshacer última eliminación</button><button id="evalClear">Descartar cambios locales</button></div>
-        <div class="row" style="margin-top:8px"><button id="evMlyProbar">Probar datos automáticos en tramos capturados</button></div>
-        <p class="hint" id="evMlyHint">Luminarias, biciestacionamientos y la velocidad (por señales) salen de Mapillary; los destinos cercanos, de OSM y DENUE. «Probar» compara lo que sugiere con lo capturado a mano (no modifica nada). El botón «Sugerir en el tramo seleccionado» aparece en la ficha al seleccionar un tramo y llena solo campos vacíos, como sugerencia por confirmar.</p>
-        <div id="evMlyOut"></div>
+        <div id="repPaqInfo" class="hint proc" style="margin-top:10px" hidden></div>
+        <div id="repAsignar" style="margin-top:14px">
+          <h2>Reparto entre personas evaluadoras</h2>
+          <input type="text" id="repNombre" list="repNombres" placeholder="Nombre de la persona evaluadora" autocomplete="off" style="width:100%">
+          <datalist id="repNombres"></datalist>
+          <div class="btn2" style="margin-top:8px"><button id="repTramos" type="button">Elegir tramos</button><button id="repZona" type="button">Dibujar zona</button></div>
+          <div id="repZonaCtl" hidden>
+            <div class="btn2" style="margin-top:8px"><button id="repZonaOk" type="button" class="primary">Terminar zona</button><button id="repZonaBorrar" type="button">Borrar puntos</button></div>
+            <label class="chk" style="display:block;margin-top:6px"><input type="checkbox" id="repQuitar"> La zona quita tramos de esta persona en vez de agregarlos</label>
+          </div>
+          <p class="hint" id="repHint"></p>
+          <div class="tablewrap"><table><thead><tr><th>Persona</th><th class="num">Tramos</th><th class="num">km</th><th></th></tr></thead><tbody id="repTabla"></tbody></table></div>
+          <div class="row" style="margin-top:8px"><button id="repTodos" type="button">Descargar todos los paquetes</button></div>
+          <div class="row" style="margin-top:8px"><button id="repCombinar" type="button">Combinar paquetes devueltos…</button></div>
+          <div class="hint" id="repOut" style="white-space:pre-wrap"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button id="repAbrir" type="button">Abrir un paquete para evaluar…</button></div>
+        <input type="file" id="repArchivos" accept=".js,text/javascript" multiple hidden>
         <p class="hint" id="evalAdmNote"></p>
       </div>
     </section>
@@ -299,10 +320,9 @@ tr.evoff td:first-child .evojo { opacity: 1; }
 
     <section id="genBox" class="admin" data-pane="video" hidden>
       <h2>Generación de tramos para evaluación</h2>
-      <select id="evalZone" style="width:100%"></select>
       <div class="row" style="margin-top:8px"><button class="primary" id="evalGen">Generar tramos</button></div>
       <p class="hint" id="evalGenHint"></p>
-      <div class="row" style="margin-top:8px"><button id="evalExport2">Descargar evaluacion.js</button></div>
+      <div class="row" style="margin-top:8px"><button id="evalExport2">Descargar tramos.js</button></div>
       <p class="hint" id="evGenNote"></p>
     </section>
 
@@ -326,6 +346,7 @@ tr.evoff td:first-child .evojo { opacity: 1; }
 </div>
 
 <script src="config.js"></script>
+<script src="versiones.js"></script>
 <script src="evaluador.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.js"></script>
@@ -1049,19 +1070,76 @@ async function diagnose() {
 $('diagBtn').addEventListener('click', diagnose);
 
 // ---------- ciudades (detección automática) ----------
-const CITY_KEY = 'visor-ciclovias-ciudades-v2';
+const CITY_KEY = 'visor-ciclovias-ciudades-v3';   // v3: la detección ya no omite la zona de la vista inicial (antes se excluía por ser la «ciudad principal»)
 const HOME = { nombre: CFG.ciudadPrincipal || 'León, México', centro: mapCfg.centro || [21.1074, -101.7159], zoom: mapCfg.zoom || 12 };
 const CITIES = [];
-let userLoc = null;   // ubicación del visitante (solo vive en su navegador)
+// Ciudades que se agregan a mano en config.js → ciudades. Se muestran antes que las detectadas automáticamente.
+const MANUAL = (CFG.ciudades || []).filter((c) => c && (c.nombre || (c.pais && c.ciudad)) && Array.isArray(c.centro) && c.centro.length === 2 && c.centro.every(Number.isFinite))
+  .map((c) => ({ nombre: String(c.nombre || `${c.pais}, ${c.ciudad}`), pais: String(c.pais || ''), ciudad: String(c.ciudad || c.nombre), centro: [c.centro[0], c.centro[1]], zoom: Number.isFinite(c.zoom) ? c.zoom : 12, filtros: Array.isArray(c.filtros) && c.filtros.length ? c.filtros.map(String) : null }));
+// Una ciudad detectada es «la misma» que una manual si el centro de la manual cae dentro de su cuadro (con 0.15° de margen), igual que con la ciudad principal.
+const mismaCiudad = (m, c) => !!c.bounds && m.centro[1] >= c.bounds[0] - 0.15 && m.centro[1] <= c.bounds[2] + 0.15 && m.centro[0] >= c.bounds[1] - 0.15 && m.centro[0] <= c.bounds[3] + 0.15;
+// Opciones del menú (después de la ciudad principal y «Mi ubicación»): las manuales y las detectadas que no coinciden con ninguna manual,
+// todas juntas y ordenadas por país y luego por ciudad (las que no tienen país van al final). Los valores de las detectadas son su
+// posición en CITIES; los de las manuales son «m0», «m1»… (su posición en config.js, no en el menú).
+function ciudadesDelMenu() {
+  const clave = (o) => [String(o.pais || '\uffff'), String(o.ciudad || o.nombre || '')];
+  return [...MANUAL.map((m, i) => ({ valor: 'm' + i, nombre: m.nombre, pais: m.pais, ciudad: m.ciudad })),
+    ...CITIES.map((c, i) => ({ valor: String(i), nombre: c.nombre, pais: c.pais, ciudad: c.ciudad, c })).filter((o) => !MANUAL.some((m) => mismaCiudad(m, o.c)))]
+    .sort((a, b) => { const [pa, ca] = clave(a), [pb, cb] = clave(b); return pa.localeCompare(pb, 'es') || ca.localeCompare(cb, 'es'); });
+}
+// Estado inicial de los filtros predefinidos de una ciudad: quedan activados los de su lista y se desactivan los demás.
+// Solo se llama al elegir la ciudad en el menú; después los filtros y el mapa se manejan con libertad. Sin lista, no se toca nada.
+function aplicarFiltrosCiudad(lista, nombre) {
+  if (!lista) return;
+  const quiere = new Set(lista), titulos = new Set(FILT.map((f) => f.titulo));
+  for (const t of quiere) if (!titulos.has(t)) log(`Ciudad «${nombre}»: el filtro «${t}» no existe en filtros de config.js.`);
+  if (![...quiere].some((t) => titulos.has(t))) return;   // ninguno existe: no se deja el mapa sin filtros
+  FILT.forEach((f) => { f.on = quiere.has(f.titulo); });
+  CUSTOM.from = CUSTOM.to = ''; $('cFrom').value = ''; $('cTo').value = '';   // el rango personalizado reemplaza a los predefinidos: se limpia
+  renderFilters(); renderMap(); markStale();
+}
+let userLoc = null;        // ubicación del visitante (solo vive en su navegador)
+let usuarioActuo = false;  // ya movió el mapa o eligió una ciudad en el menú: la selección automática ya no se toca
+let autoValor = null;      // opción del menú que se eligió sola según la ubicación del visitante
+map.on('dragstart', () => { usuarioActuo = true; });
+// «Zona» de una ciudad: lo que se vería centrando el mapa en ella con su zoom, en una pantalla de referencia de 800×600 px.
+const ZONA_REF = [800, 600];
+// Ciudad del menú (manuales o detectadas) en cuya zona cae un punto [lat, lng]; si caen varias, la de centro más cercano.
+function ciudadEn(punto) {
+  const cands = ciudadesDelMenu().map((o) => o.c ? { valor: o.valor, nombre: o.nombre, centro: o.c.centro, zoom: 12 } : { valor: o.valor, ...MANUAL[+o.valor.slice(1)] });
+  let mejor = null, dmin = Infinity;
+  for (const c of cands) {
+    const pu = map.project(punto, c.zoom), pc = map.project(c.centro, c.zoom);
+    if (Math.abs(pu.x - pc.x) > ZONA_REF[0] / 2 || Math.abs(pu.y - pc.y) > ZONA_REF[1] / 2) continue;   // fuera de la zona de esta ciudad
+    const qu = map.project(punto, 12), qc = map.project(c.centro, 12), d = Math.hypot(qu.x - qc.x, qu.y - qc.y);   // desempate en una misma escala
+    if (d < dmin) { dmin = d; mejor = c; }
+  }
+  return mejor;
+}
+const ciudadDeUsuario = () => (userLoc ? ciudadEn(userLoc) : null);
+// Si el visitante aún no ha movido el mapa ni elegido nada, elige sola la ciudad del menú donde está (con su zoom y, si las tiene, sus filtros iniciales);
+// solo si está fuera de todas las ciudades del menú se elige «Mi ubicación (aproximada)». Se repite si cambia la lista (p. ej. al terminar la detección).
+function autoCiudad(aqui) {
+  if (!userLoc || usuarioActuo) return;
+  const v = aqui ? aqui.valor : 'me';
+  if (v === autoValor) return;
+  autoValor = v; $('citySel').value = v;
+  if (aqui) { map.setView(aqui.centro, aqui.zoom); aplicarFiltrosCiudad(aqui.filtros, aqui.nombre); }
+  else map.setView(userLoc, LOC_ZOOM);
+}
 function renderCities() {
-  const sel = $('citySel'), cur = sel.value;
-  sel.innerHTML = `<option value="home">${esc(HOME.nombre)}</option>` + (userLoc ? '<option value="me">Mi ubicación (aproximada)</option>' : '') + CITIES.map((c, i) => `<option value="${i}">${esc(c.nombre)}</option>`).join('');
-  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'home';
+  const sel = $('citySel'), cur = sel.value, aqui = ciudadDeUsuario();
+  sel.innerHTML = '<option value="" disabled hidden>Elige una ciudad</option>' + (userLoc && !aqui ? '<option value="me">Mi ubicación (aproximada)</option>' : '') + ciudadesDelMenu().map((o) => `<option value="${o.valor}">${esc(o.nombre)}</option>`).join('');
+  const c = map.getCenter(), vista = ciudadEn([c.lat, c.lng]);   // sin selección válida: la ciudad de la lista donde está la vista del mapa
+  sel.value = cur && [...sel.options].some((o) => o.value === cur) ? cur : vista ? vista.valor : '';
+  autoCiudad(aqui);
 }
 $('citySel').addEventListener('change', () => {
+  usuarioActuo = true;
   const v = $('citySel').value;
-  if (v === 'home') map.setView(HOME.centro, HOME.zoom);
-  else if (v === 'me') { if (userLoc) map.setView(userLoc, LOC_ZOOM); }
+  if (!v) return;
+  if (v === 'me') { if (userLoc) map.setView(userLoc, LOC_ZOOM); }
+  else if (v[0] === 'm') { const m = MANUAL[+v.slice(1)]; if (m) { map.setView(m.centro, m.zoom); aplicarFiltrosCiudad(m.filtros, m.nombre); } }
   else { const c = CITIES[+v]; if (c) map.setView(c.centro, 12); }
 });
 function scopeProps(p) {
@@ -1137,8 +1215,7 @@ async function scanCities() {
     }
   };
   await Promise.all(Array.from({ length: 3 }, worker));
-  const hb = (c) => HOME.centro[1] >= c.bounds[0] - 0.15 && HOME.centro[1] <= c.bounds[2] + 0.15 && HOME.centro[0] >= c.bounds[1] - 0.15 && HOME.centro[0] <= c.bounds[3] + 0.15;
-  const clusters = clusterPoints(pts).filter((c) => !hb(c)).sort((a, b2) => b2.n - a.n).slice(0, 40);
+  const clusters = clusterPoints(pts).sort((a, b2) => b2.n - a.n).slice(0, 40);
   const byName = new Map();
   for (const c of clusters) {
     const nm = await nameCity(c);
@@ -1178,15 +1255,10 @@ async function ubicacionPorIP() {
 }
 async function locateUser() {
   if (LOC_CFG.activa === false) return;
-  let moved = false;
-  map.on('dragstart', () => { moved = true; });
   const loc = await ubicacionPorIP();
   if (!loc) return;                  // sin resultado: se queda en León
   userLoc = loc;
-  renderCities();
-  if (moved) return;                 // si ya movió el mapa a mano, no se lo quitamos
-  $('citySel').value = 'me';
-  map.setView(userLoc, LOC_ZOOM);
+  renderCities();                    // elige sola la ciudad del menú donde está, o «Mi ubicación» si está fuera de todas (si ya movió el mapa a mano, no se toca)
 }
 
 // ---------- evaluación de calles ----------
@@ -1196,7 +1268,7 @@ async function locateUser() {
 const EVL = window.Evaluador;
 const EV_KEY = 'visor-ciclovias-evaluacion-v1';
 let metWin = null;   // ventana «Metodología» (se crea más abajo)
-const EV = { criterios: [], tramos: [], gen: '', zona: '', mode: 'clase', sel: null, sinDescargar: false, base: '', edits: {}, descartados: 0, msg: '', cortes: [], draftCortes: [], draftRest: [], selElim: null, campoActivo: null, ayuda: false, dividiendo: null, brocha: null, eliminados: [], draftElim: [], item: null, titulo: '', ciudad: null, errCarga: '', ocultos: new Set(['eliminado']) };
+const EV = { criterios: [], tramos: [], gen: '', zona: '', mode: 'clase', sel: null, sinDescargar: false, base: '', edits: {}, descartados: 0, msg: '', cortes: [], draftCortes: [], draftRest: [], selElim: null, campoActivo: null, ayuda: false, dividiendo: null, brocha: null, eliminados: [], draftElim: [], item: null, titulo: '', ciudad: null, errCarga: '', ocultos: new Set(['eliminado']), paquete: null, rep: { personas: {}, color: {}, modo: null, poli: [], actual: '', msg: '' } };
 const evLayer = L.layerGroup().addTo(map);
 const evRiskLayer = L.layerGroup().addTo(map);   // ⚠️ de «Riesgo de criminalidad»; solo en la pestaña «Evaluación»
 const evSelLayer = L.layerGroup().addTo(map);
@@ -1246,7 +1318,8 @@ function evLeer(item) {
 const evCerca = (a, b) => Math.abs(a[0] - b[0]) < 0.2 && Math.abs(a[1] - b[1]) < 0.2;
 function evIrACiudad() {
   const c = EV.ciudad, centro = c && c.centro ? c.centro : HOME.centro, zoom = c && c.zoom ? c.zoom : HOME.zoom;
-  const v = evCerca(centro, HOME.centro) ? 'home' : String(CITIES.findIndex((x) => x.bounds && centro[1] >= x.bounds[0] - 0.15 && centro[1] <= x.bounds[2] + 0.15 && centro[0] >= x.bounds[1] - 0.15 && centro[0] <= x.bounds[3] + 0.15));
+  const im = MANUAL.findIndex((m) => evCerca(centro, m.centro));
+  const v = im >= 0 ? 'm' + im : String(CITIES.findIndex((x) => x.bounds && centro[1] >= x.bounds[0] - 0.15 && centro[1] <= x.bounds[2] + 0.15 && centro[0] >= x.bounds[1] - 0.15 && centro[0] <= x.bounds[3] + 0.15));
   const sel = $('citySel'); if ([...sel.options].some((o) => o.value === v)) sel.value = v;
   map.setView(centro, zoom);
 }
@@ -1260,6 +1333,7 @@ function evAplicar(pub, item) {
   EV.tramos = (pub.tramos || []).map((t) => ({ ...t, datos: t.datos || {} }));
   EV.gen = pub.generado || ''; EV.zona = pub.zona || ''; EV.base = EV.gen; EV.cortes = pub.cortes || []; EV.eliminados = pub.eliminados || [];
   EV.titulo = pub.titulo || item.titulo || pub.zona || ''; EV.ciudad = pub.ciudad || null; EV.criterios = Array.isArray(pub.criterios) ? pub.criterios.map(String) : [];
+  EV.paquete = pub.paquete && Array.isArray(pub.paquete.ids) ? pub.paquete : null;   // archivo de una persona evaluadora (ver «Reparto»)
   metActualizar();
   EV.edits = {}; EV.draftCortes = []; EV.draftElim = []; EV.draftRest = []; EV.descartados = 0; EV.sinDescargar = false; EV.msg = ''; EV.errCarga = '';
   EV.sel = null; EV.selElim = null; EV.campoActivo = null; EV.dividiendo = null;
@@ -1282,6 +1356,7 @@ function evAplicar(pub, item) {
       } else if (n) EV.descartados = n;   // evaluacion.js cambió desde que se hicieron esos cambios
     } catch (_) {}
   }
+  repCargar();
 }
 async function evElegir(i, aCiudad) {
   const item = EVALS[i]; if (!item) return;
@@ -1303,15 +1378,14 @@ function initEval() {
   });
   if (!EVL) return;
   $('evalAdmin').hidden = !ADMIN; $('genBox').hidden = !ADMIN;
+  if (ADMIN) repIniciarUI();
   $('evalSel').innerHTML = EVALS.map((e, i) => `<option value="${i}">${esc(e.titulo)}</option>`).join('');
-  $('evalSel').addEventListener('change', () => evElegir(+$('evalSel').value, true));
-  $('evalZone').innerHTML = (CFG.zonas || []).map((z, i) => `<option value="${i}">${esc(z.nombre)}</option>`).join('') + '<option value="vista">Área visible del mapa</option>';
+  $('evalSel').addEventListener('change', () => { if ($('evalSel').value === 'paquete') repReabrir(); else evElegir(+$('evalSel').value, true); });
   $('evalEdad').addEventListener('change', () => { EV.mode = $('evalEdad').checked ? 'antiguedad' : 'clase'; renderEval(); });
-  $('evalGenHint').textContent = `Toma los levantamientos de los usuarios y organizaciones de config.js, con los filtros de fecha activados arriba, que tocan la zona elegida. Cada levantamiento pasa como un tramo entero, sin recortes: las partes que el mapa carga por cuadros se unen en una sola línea y los levantamientos empalmados se conservan todos. Se pintan de rojo (el más reciente) a azul (el más antiguo) y, al pasar el cursor, dicen su fecha y organización. Tú los cortas con «Dividir este tramo…» y quitas lo que sobre con «Eliminar este tramo»; los eliminados se ven como líneas rosa punteadas y se pueden ocultar. La evaluación se hace sobre lo que quede. Si vuelves a generar, se conserva lo ya capturado (si el tramo se movió, llega marcado con ↩) y se vuelven a aplicar tus divisiones y eliminaciones; los tramos sin captura se reemplazan por los de los filtros activos. Al terminar descarga evaluacion.js: colócalo junto a index.html para publicarlo.`;
+  $('evalGenHint').textContent = `Genera solo lo que está dentro del área visible del mapa: acércate a la zona que quieras y pulsa el botón; no hace falta abrir antes ninguna evaluación. Toma los levantamientos de los usuarios y organizaciones de config.js, con los filtros de fecha activados arriba, que tocan la zona elegida. Cada levantamiento pasa como un tramo entero, sin recortes: las partes que el mapa carga por cuadros se unen en una sola línea y los levantamientos empalmados se conservan todos. Se pintan de rojo (el más reciente) a azul (el más antiguo) y, al pasar el cursor, dicen su fecha y organización. Tú los cortas con «Dividir este tramo…» y quitas lo que sobre con «Eliminar este tramo»; los eliminados se ven como líneas rosa punteadas y se pueden ocultar. La evaluación se hace sobre lo que quede. Si vuelves a generar la misma área, se conserva lo ya capturado (si el tramo se movió, llega marcado con ↩) y se vuelven a aplicar tus divisiones y eliminaciones; los tramos sin captura se reemplazan por los de los filtros activos. Para guardar, usa «Descargar tramos.js» (el archivo se llama evaluacion.js) o, en la pestaña Evaluación, «Descargar evaluacion.js» (con el nombre de la evaluación elegida). Colócalo junto a index.html para publicarlo.`;
   $('evalGen').addEventListener('click', generarTramos);
   $('evalExport').addEventListener('click', exportEval);
-  $('evalExport2').addEventListener('click', exportEval);
-  $('evMlyProbar').addEventListener('click', mlyProbar);
+  $('evalExport2').addEventListener('click', () => exportEval(true));   // desde Video mapeos: el archivo siempre se llama evaluacion.js
   $('evalUndoDel').addEventListener('click', deshacerEliminacion);
   $('evalClear').addEventListener('click', () => {
     if (!confirm('¿Descartar los cambios guardados en este navegador? Lo que no hayas descargado y publicado se perderá.')) return;
@@ -1342,6 +1416,7 @@ const evOff = (g) => ADMIN && EV.ocultos.has(g) ? ' class="evoff"' : '';
 const evOjo = (g) => ADMIN ? `<button type="button" class="evojo" data-evoj="${g}" title="${EV.ocultos.has(g) ? 'Mostrar' : 'Ocultar'} esta capa" aria-label="${EV.ocultos.has(g) ? 'Mostrar' : 'Ocultar'} esta capa" aria-pressed="${!EV.ocultos.has(g)}">${EV.ocultos.has(g) ? EV_OJO_X : EV_OJO}</button>` : '';
 function renderEval() {
   evLayer.clearLayers(); evRiskLayer.clearLayers();
+  repDibujar();   // el color de cada persona va debajo de los tramos
   const res = EVL.resumen(EV.tramos), n = EV.tramos.length;
   $('evalNote').classList.remove('proc');
   const elimAll = ADMIN ? evElimVisibles() : [], nEl = elimAll.length, kmEl = elimAll.reduce((a, e) => a + (e.g && e.g.length > 1 ? EVL.longitud(e.g) : 0), 0) / 1000;   // los eliminados también suman (solo administrador)
@@ -1358,6 +1433,7 @@ function renderEval() {
     + `</tbody><tfoot><tr><td>Total</td><td class="num">${(EV_ORDEN.reduce((a, g) => a + res[g].n, 0) + nEl).toLocaleString('es-MX')}</td><td class="num">${fmt(EV_ORDEN.reduce((a, g) => a + res[g].km, 0) + kmEl, 1)}</td></tr><tr class="leyenda"><td colspan="3"><span class="ev-riesgo-ley">⚠️</span> Riesgo de criminalidad</td></tr></tfoot></table>` : '';
   if (ADMIN) {
     const ed = Object.keys(EV.edits).length, nc = EV.draftCortes.length, ne = EV.draftElim.length;
+    repModoPaquete();
     $('evalUndoDel').disabled = !ne; $('evalAdmNote').classList.remove('proc');
     $('evalAdmNote').textContent = (EV.msg ? EV.msg + ' ' : '') + (EV.sinDescargar ?'⚠ Hay tramos generados que aún no descargas: descarga evaluacion.js antes de cerrar la página. ' : '')
       + (EV.draftRest.length ? `${EV.draftRest.length} tramo(s) eliminado(s) restaurado(s) en este navegador. ` : '')
@@ -1386,6 +1462,8 @@ function renderEval() {
     pl.bindTooltip(`${evEtiqueta(t)}<br>${fmt(t.long / 1000, 2)} km · ${esc(evTitulo(g))}${p ? ' · ' + fmt(p.total, 1) + ' / ' + EVL.MAX_TOTAL : ''}`, { sticky: true, className: 'linetip' });
     pl.on('click', (e) => {
       L.DomEvent.stopPropagation(e);
+      if (ADMIN && EV.rep.modo === 'tramos') return repAlternarTramo(t);
+      if (ADMIN && EV.rep.modo === 'zona') return repPunto(e.latlng);
       if (ADMIN && EV.brocha) { if (t.id === EV.brocha.de) return; if (!pegarPropiedades(t)) return; }
       if (ADMIN && EV.dividiendo) { if (t.id === EV.dividiendo) return dividirEn(t, e.latlng); EV.dividiendo = null; modoDivision(); }
       showFicha(t);
@@ -1737,32 +1815,6 @@ async function destinosDe(t, a) {
   catch (e) { errores.push('DENUE: ' + (e instanceof TypeError ? 'el navegador bloqueó la consulta (CORS) o no hay conexión' : e.message)); }
   return { ...EVL.resumirDestinos(f), errores };
 }
-async function mlyProbar() {
-  const out = $('evMlyOut'), cfg = mlyCfg();
-  const lista = EV.tramos.filter((t) => !t.fuera && t.g && t.g.length > 1 && t.datos && (t.datos.alumbrado || t.datos.tipo) && t.datos.alumbrado?.o !== 'sugerido');
-  if (!lista.length) { out.innerHTML = '<p class="hint">No hay tramos con alumbrado o infraestructura capturados a mano.</p>'; return; }
-  out.innerHTML = `<p class="hint proc">Consultando Mapillary para ${lista.length} tramo(s)…</p>`;
-  const filas = [], errs = []; let aciertos = 0, comparables = 0, h = '';
-  try {
-    for (const [i, t] of lista.entries()) {
-      const pts = await mlyPuntosDe(t, Math.max(cfg.radioM, cfg.destinosRadioM)), a = EVL.analizarMapillary(t, pts, cfg), s = EVL.sugerirMapillary(a, cfg), dst = await destinosDe(t, a), sa = EVL.analizarSenales(t, await mlyPuntosDe(t, cfg.velRadioM, 'traffic_sign'), cfg), sv = EVL.sugerirVelocidad(sa, cfg), cmp = EVL.compararMapillary(t, s, a, cfg).concat(EVL.compararVelocidad(t, sv, sa), EVL.compararDestinos(t, dst));
-      errs.push(...dst.errores);
-      const cl = Object.entries(a.clases).sort((p, q) => q[1] - p[1]).map(([k, v]) => `${k.replace(/^object--|^construction--/, '')} ×${v}`).join(', ') || 'ninguna';
-      h += `<div class="evf"><div class="evrow"><b>Tramo ${i + 1}</b><span class="pts">${t.long} m · ${esc([t.lev && t.lev.org, t.lev && t.lev.usr].filter(Boolean).join(' · '))}</span></div>`
-        + cmp.map((f) => { if (f.ok !== null) { comparables++; if (f.ok) aciertos++; } filas.push([i + 1, t.long, f.campo, f.manual, f.sistema, f.ok === null ? 'no comparable' : f.ok ? 'coincide' : 'difiere', cl]); return `<div class="hint" style="margin:0">${f.ok === null ? '➖' : f.ok ? '✅' : '❌'} <b>${esc(f.campo)}</b>: a mano «${esc(f.manual)}» · sistema «${esc(f.sistema)}»</div>`; }).join('')
-        + `<div class="hint" style="margin:0">Clases cercanas (≤ ${cfg.radioM} m): ${esc(cl)}</div>`
-        + `<div class="hint" style="margin:0">Biciestacionamientos de Mapillary a ≤ ${cfg.destinosRadioM} m: ${a.bicis}${a.biciMinM !== null ? ` (el más cercano a ${Math.round(a.biciMinM)} m)` : ''}</div>`
-        + `<div class="hint" style="margin:0">Señales de límite de velocidad a ≤ ${cfg.velRadioM} m: ${Object.entries(sa.limites).map(([v, n]) => `${v} km/h ×${n}`).join(', ') || 'ninguna'} (otras señales: ${sa.otras})</div></div>`;
-    }
-  } catch (err) { out.innerHTML = `<p class="hint">No se pudo consultar Mapillary: ${esc(err.message)}</p>`; return; }
-  const avisos = [...new Set(errs)];
-  out.innerHTML = `<div class="hint"><b>${aciertos} de ${comparables}</b> comparaciones coinciden (${lista.length} tramos). Con tan pocos tramos esto es una primera impresión, no una medida de confiabilidad.</div>` + (avisos.length ? `<div class="hint">⚠️ ${avisos.map(esc).join('<br>⚠️ ')}</div>` : '') + h
-    + '<div class="row" style="margin-top:6px"><button id="evMlyCsv" type="button">Descargar comparación (CSV)</button></div>';
-  $('evMlyCsv').addEventListener('click', () => {
-    const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
-    download('comparacion_mapillary.csv', '\ufeff' + [['tramo', 'long_m', 'campo', 'a_mano', 'sistema', 'resultado', 'clases_cercanas'], ...filas].map((r) => r.map(q).join(',')).join('\n'), 'text/csv;charset=utf-8');
-  });
-}
 // ---- «Sugerir en el tramo seleccionado»: qué se busca se elige con casillas (solo administración) ----
 const SUG_ITEMS = [
   { k: 'luminarias', t: 'Luminarias (Mapillary)' },
@@ -1840,7 +1892,7 @@ async function mlySugerir() {
 
 // ---- cajas flotantes de ayuda (solo administración): aparecen al dejar el cursor un momento sobre un botón ----
 function iniciarAyudas() {
-  for (const id of ['kmNote', 'evalGenHint', 'evMlyHint', 'admHint']) { const el = $(id); if (el) el.hidden = true; }   // sus textos pasan a las cajas flotantes
+  for (const id of ['kmNote', 'evalGenHint', 'admHint']) { const el = $(id); if (el) el.hidden = true; }   // sus textos pasan a las cajas flotantes
   $('evExpSec').hidden = true; $('evExpVid').hidden = true;
   const hint = (id) => () => $(id).textContent;
   const TIPS = [
@@ -1854,10 +1906,16 @@ function iniciarAyudas() {
     ['#diagBtn', 'Prueba la conexión con Mapillary (tiles, nombres de usuario, fotos cercanas) y muestra un registro; cópialo si algo no cuadra.'],
     ['[data-copy]', 'Copia al portapapeles la línea lista para pegarla en config.js.'],
     ['#evalGen', hint('evalGenHint')],
-    ['#evalExport, #evalExport2', 'Descarga el archivo de la evaluación con todos los tramos, divisiones y eliminaciones. Colócalo junto a index.html para publicarlo.'],
+    ['#evalExport', 'Descarga el archivo de la evaluación con todos los tramos, divisiones y eliminaciones, con el nombre de la evaluación elegida en el menú. Colócalo junto a index.html para publicarlo.'],
+    ['#evalExport2', 'Descarga el archivo con los tramos generados (todos los de la evaluación abierta, con sus divisiones y eliminaciones), siempre con el nombre evaluacion.js. Cámbiale el nombre si lo necesitas antes de colocarlo junto a index.html.'],
+    ['#repTramos', 'Activa el modo para asignar tramos a la persona del recuadro: haz clic en un tramo para asignarlo (otro clic lo quita; si era de otra persona, pasa a esta). Vuelve a pulsar para salir o usa Esc.'],
+    ['#repZona', 'Activa el modo para dibujar una zona: marca puntos en el mapa y pulsa «Terminar zona». Se asignan los tramos cuyo punto medio queda dentro; los que ya son de otra persona se respetan.'],
+    ['#repZonaOk', 'Cierra la zona (mínimo 3 puntos) y asigna o quita los tramos que caen dentro.'],
+    ['#repTodos', 'Descarga un paquete .js por cada persona con tramos asignados. Si el navegador pide permiso para descargas múltiples, acéptalo.'],
+    ['#repCombinar', 'Elige los paquetes que te devolvieron: se reemplazan los tramos de cada persona (con sus divisiones y eliminaciones) y se muestra un resumen antes de aplicar. Después descarga evaluacion.js.'],
+    ['#repAbrir', 'Abre el paquete que te dio quien administra la evaluación; solo contiene tus tramos. Lo que captures se guarda como borrador en este navegador; al terminar descarga tu paquete y devuélvelo.'],
     ['#evalUndoDel', 'Regresa a la evaluación el último tramo eliminado en este navegador.'],
     ['#evalClear', 'Borra los cambios guardados como borrador en este navegador y recarga la página.'],
-    ['#evMlyProbar', hint('evMlyHint')],
     ['#metBtn', 'Abre la ventana con la metodología de la evaluación.'],
     ['#btnClose', 'Cierra el visor de imágenes y vuelve al mapa completo.'],
     ['#btnSwap', 'Intercambia el mapa y el visor de imágenes (cuál va grande y cuál en el recuadro).'],
@@ -1870,7 +1928,6 @@ function iniciarAyudas() {
     ['[data-evsug]', 'Consulta Mapillary, OSM y DENUE para este tramo y llena solo los campos vacíos como sugerencia por confirmar. Solo busca lo que esté marcado en las casillas de abajo.'],
     ['[data-evrev]', 'Quita la marca de «heredado» de los datos de este tramo, dándolos por revisados.'],
     ['[data-evrestore]', 'Devuelve el tramo eliminado a la evaluación.'],
-    ['#evMlyCsv', 'Descarga en CSV la comparación entre lo capturado a mano y lo que sugiere el sistema.'],
     ['#tabVideo', 'Muestra los levantamientos en video de Mapillary y sus kilómetros.'],
     ['#tabEval', 'Muestra la evaluación de ciclovías por tramos.'],
     ['[data-evc]', 'Convierte la sugerencia automática en dato confirmado, para que cuente en el puntaje.']
@@ -2008,12 +2065,10 @@ const evTodosEliminados = () => EV.eliminados.filter((x) => !EV.draftRest.some((
 const evTodosCortes = () => EV.cortes.concat(EV.draftCortes.map((c) => ({ p: c.p, f: c.f })));
 
 async function generarTramos() {
-  const btn = $('evalGen'), sel = $('evalZone').value, n1 = $('evalAdmNote'), n2 = $('evGenNote');
+  const btn = $('evalGen'), n1 = $('evalAdmNote'), n2 = $('evGenNote');
   const nota = { set textContent(v) { n1.textContent = v; n2.textContent = v; }, get textContent() { return n1.textContent; }, classList: { add(c) { n1.classList.add(c); n2.classList.add(c); }, remove(c) { n1.classList.remove(c); n2.classList.remove(c); } } };   // el avance se ve en esta sección y en la pestaña Evaluación
-  let b, nombre;
-  if (sel === 'vista') { const m = map.getBounds(); b = [m.getWest(), m.getSouth(), m.getEast(), m.getNorth()]; nombre = 'Área visible'; }
-  else { const z = (CFG.zonas || [])[+sel]; if (!z) return; b = z.limites; nombre = z.nombre; }
-  if (tilesFor(b).length > CONFIG.MAX_TILES || (b[2] - b[0]) * (b[3] - b[1]) > 0.3) { nota.textContent = 'El área es muy grande. Acerca el mapa o usa una zona más pequeña.'; return; }
+  const m = map.getBounds(), b = [m.getWest(), m.getSouth(), m.getEast(), m.getNorth()], nombre = 'Área visible';   // siempre el área visible del mapa
+  if (tilesFor(b).length > CONFIG.MAX_TILES || (b[2] - b[0]) * (b[3] - b[1]) > 0.3) { nota.textContent = 'El área es muy grande. Acerca el mapa.'; return; }
   btn.disabled = true;
   try {
     nota.textContent = 'Cargando los levantamientos de la zona…'; nota.classList.add('proc');
@@ -2023,24 +2078,218 @@ async function generarTramos() {
     if (!seqs.length) { nota.textContent = `No hay levantamientos de tus usuarios u organizaciones con los filtros de fecha activados (${filtros}).`; return; }
     nota.textContent = 'Calculando tramos…'; nota.classList.add('proc');
     await new Promise((r) => setTimeout(r, 30));
-    const r = EVL.generar({ seqs, existentes: EV.tramos, zona: nombre, limites: b, cortes: evTodosCortes(), eliminados: evTodosEliminados() });
+    // Solo cuenta lo que está dentro del área elegida: de la evaluación abierta (si la hay) solo se aprovecha lo capturado en esa misma área,
+    // y sus divisiones y eliminaciones; los tramos de otros lugares no pasan al resultado.
+    const dentro = (q) => !!q && q[1] >= b[0] && q[1] <= b[2] && q[0] >= b[1] && q[0] <= b[3];   // q = [lat, lng]
+    const previosDentro = EV.tramos.filter((t) => dentro(t.mid)), nFuera = EV.tramos.length - previosDentro.length;
+    const r = EVL.generar({ seqs, existentes: previosDentro, zona: nombre, limites: b, cortes: evTodosCortes().filter((c) => dentro(c.p)), eliminados: evTodosEliminados().filter((x) => x.g && x.g.some(dentro)) });
     EV.tramos = r.ev.tramos; EV.gen = r.ev.generado; EV.zona = nombre; EV.base = r.ev.generado; EV.edits = {}; EV.cortes = r.ev.cortes; EV.eliminados = r.ev.eliminados; EV.draftElim = []; EV.draftCortes = []; EV.draftRest = []; EV.descartados = 0; EV.sinDescargar = true;
+    if (nFuera && !previosDentro.length) { EV.titulo = nombre; EV.ciudad = null; }   // la evaluación abierta era de otro lugar: no se heredan su título ni su centro
     if (!EV.titulo) EV.titulo = nombre;
-    if (!EV.ciudad) EV.ciudad = evCiudadDeZona(b, nombre, sel === 'vista');
+    if (!EV.ciudad) EV.ciudad = evCiudadDeZona(b, nombre, true);
     evSave(); cerrarFicha();
     EV.mode = 'antiguedad'; $('evalEdad').checked = true;
     const st = r.stats;
-    EV.msg = `Listo: ${st.tramos} tramos (${fmt(st.km, 1)} km) de ${st.usados} levantamientos (${filtros}).${st.fuera ? ` ${st.fuera} levantamientos cargados no tocan la zona.` : ''} Cada tramo es un levantamiento entero: córtalos con «Dividir este tramo…» y quita lo que sobre con «Eliminar este tramo». Divisiones reaplicadas: ${st.cortes}${st.cortesSinAplicar ? ` (${st.cortesSinAplicar} no se pudieron aplicar)` : ''}. Eliminaciones reaplicadas: ${st.eliminados}${st.eliminadosSinAplicar ? ` (${st.eliminadosSinAplicar} no encontraron su tramo)` : ''}. Datos de tramos anteriores traspasados por posición: ${st.traspasados}${st.conservados ? `; ${st.conservados} tramo(s) previos con captura se conservan como obsoletos` : ''}. Descarga evaluacion.js y colócalo junto a index.html.`;
+    EV.msg = `Listo: ${st.tramos} tramos (${fmt(st.km, 1)} km) de ${st.usados} levantamientos (${filtros}).${st.fuera ? ` ${st.fuera} levantamientos cargados no tocan la zona.` : ''} Cada tramo es un levantamiento entero: córtalos con «Dividir este tramo…» y quita lo que sobre con «Eliminar este tramo». Divisiones reaplicadas: ${st.cortes}${st.cortesSinAplicar ? ` (${st.cortesSinAplicar} no se pudieron aplicar)` : ''}. Eliminaciones reaplicadas: ${st.eliminados}${st.eliminadosSinAplicar ? ` (${st.eliminadosSinAplicar} no encontraron su tramo)` : ''}. Datos de tramos anteriores traspasados por posición: ${st.traspasados}${st.conservados ? `; ${st.conservados} tramo(s) previos con captura se conservan como obsoletos` : ''}. Descárgalos con «Descargar tramos.js» (se llama evaluacion.js) y colócalos junto a index.html.${nFuera ? ` Se dejaron fuera ${nFuera} tramo(s) de la evaluación abierta que no estaban en esta zona (en el sitio no se borra nada hasta que descargues y reemplaces el archivo).` : ''}`;
     renderEval(); n2.textContent = n1.textContent;
   } catch (e) { nota.textContent = 'Error: ' + e.message; }
   finally { btn.disabled = false; nota.classList.remove('proc'); }
 }
-function exportEval() {
-  if (!EV.tramos.length) { $('evalAdmNote').textContent = $('evGenNote').textContent = 'No hay tramos para descargar. Genera primero.'; return; }
+function exportEval(nombreFijo) {
+  if (!EV.tramos.length && !EV.paquete) { $('evalAdmNote').textContent = $('evGenNote').textContent = 'No hay tramos para descargar. Genera primero.'; return; }
   const gen = new Date().toISOString();
-  const nombreArchivo = ((EV.item && EV.item.archivo) || 'evaluacion.js').split('?')[0].split('/').pop();
-  download(nombreArchivo, EVL.aTexto({ version: 1, generado: gen, zona: EV.zona, titulo: EV.titulo, ciudad: EV.ciudad, criterios: EV.criterios, cortes: evTodosCortes(), eliminados: evTodosEliminados(), tramos: EV.tramos }), 'text/javascript;charset=utf-8');
+  const nombreArchivo = nombreFijo === true ? 'evaluacion.js' : ((EV.item && EV.item.archivo) || 'evaluacion.js').split('?')[0].split('/').pop();   // pestaña Evaluación: el de la evaluación elegida; Video mapeos: siempre evaluacion.js
+  download(nombreArchivo, EVL.aTexto({ version: 1, generado: gen, zona: EV.zona, titulo: EV.titulo, ciudad: EV.ciudad, criterios: EV.criterios, cortes: evTodosCortes(), eliminados: evTodosEliminados(), paquete: EV.paquete || undefined, tramos: EV.tramos }), 'text/javascript;charset=utf-8');
   EV.sinDescargar = false; renderEval();
+}
+
+// ---------- reparto entre personas evaluadoras (solo administración) ----------
+// Flujo: la administración reparte los tramos (uno por uno o con una zona dibujada) → descarga un paquete .js por persona →
+// cada persona lo abre con «Abrir un paquete», evalúa, divide y elimina, y descarga su paquete → la administración los combina.
+// Un tramo es de una sola persona; los paquetes de personas distintas nunca comparten tramos. La lógica vive en evaluador.js.
+const REP_PALETA = ['#1c7ed6', '#e8590c', '#2f9e44', '#ae3ec9', '#c92a2a', '#0c8599', '#f08c00', '#5f3dc4'];
+map.createPane('repPane').style.zIndex = 620;
+const evRepLayer = L.layerGroup().addTo(map);   // halo de color de cada persona, debajo de los tramos
+const evRepDraw = L.layerGroup().addTo(map);    // zona que se está dibujando
+let evPaq = null;                               // último paquete abierto (para volver a él desde el menú)
+const repKey = () => (EV.item ? evKey(EV.item) : EV_KEY) + ':reparto';
+const repSave = () => { try { localStorage.setItem(repKey(), JSON.stringify({ personas: EV.rep.personas, color: EV.rep.color, actual: EV.rep.actual })); } catch (_) {} };
+const repSlug = (n) => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'persona';
+function repCargar() {
+  EV.rep = { personas: {}, color: {}, modo: null, poli: [], actual: '', msg: '' };
+  try { const r = JSON.parse(localStorage.getItem(repKey()) || 'null'); if (r && r.personas) { EV.rep.personas = r.personas; EV.rep.color = r.color || {}; EV.rep.actual = r.actual || ''; } } catch (_) {}
+  if (ADMIN) { repModo(null); $('repNombre').value = EV.rep.actual; }
+}
+function repModo(m) {
+  const R = EV.rep; R.modo = m; R.poli = []; evRepDraw.clearLayers();
+  map.getContainer().classList.toggle('repartiendo', !!m);
+  $('repTramos').classList.toggle('primary', m === 'tramos'); $('repZona').classList.toggle('primary', m === 'zona');
+  $('repZonaCtl').hidden = m !== 'zona';
+  if (m === 'zona') map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+}
+// Si un tramo asignado se dividió o se eliminó después de asignarlo, la asignación pasa a sus mitades o desaparece.
+function repReconciliar() {
+  const R = EV.rep, vivos = new Set(EV.tramos.map((t) => t.id)); let cambio = false;
+  for (const n of Object.keys(R.personas)) {
+    const nuevo = new Set();
+    for (const id of R.personas[n]) { if (vivos.has(id)) nuevo.add(id); else for (const t of EV.tramos) if (EVL.perteneceA(t.id, id)) nuevo.add(t.id); }
+    if (nuevo.size !== R.personas[n].length || R.personas[n].some((id) => !nuevo.has(id))) { R.personas[n] = [...nuevo]; cambio = true; }
+  }
+  if (cambio) repSave();
+}
+function repDuenos() { const m = new Map(); for (const n of Object.keys(EV.rep.personas)) for (const id of EV.rep.personas[n]) m.set(id, n); return m; }
+// Nombre de la persona del recuadro; la crea (con su color) si es nueva. Devuelve '' si está vacío.
+function repNombreActual() {
+  const R = EV.rep, n = $('repNombre').value.trim().replace(/\s+/g, ' ');
+  if (!n) { R.msg = 'Escribe primero el nombre de la persona evaluadora.'; repTabla(); return ''; }
+  R.actual = n;
+  if (!R.personas[n]) { R.personas[n] = []; R.color[n] = REP_PALETA.find((c) => !Object.values(R.color).includes(c)) || REP_PALETA[Object.keys(R.personas).length % REP_PALETA.length]; }
+  repSave(); return n;
+}
+function repIniciar(m) {
+  const R = EV.rep;
+  if (R.modo === m) { repModo(null); R.msg = ''; return repTabla(); }
+  if (!repNombreActual()) return;
+  cerrarFicha(); repModo(m);
+  R.msg = m === 'tramos' ? `Haz clic en los tramos para asignarlos a ${R.actual} (otro clic los quita). Esc para salir.` : `Marca los puntos de la zona para ${R.actual} y pulsa «Terminar zona». Esc para salir.`;
+  repTabla();
+}
+function repAlternarTramo(t) {
+  const R = EV.rep, n = repNombreActual(); if (!n) return;
+  const dueno = repDuenos().get(t.id);
+  if (dueno === n) { R.personas[n] = R.personas[n].filter((id) => id !== t.id); R.msg = `Tramo quitado a ${n}.`; }
+  else { if (dueno) R.personas[dueno] = R.personas[dueno].filter((id) => id !== t.id); R.personas[n].push(t.id); R.msg = dueno ? `El tramo pasó de ${dueno} a ${n}.` : `Tramo asignado a ${n}.`; }
+  repSave(); renderEval();
+}
+const repPane = { pane: 'repPane', interactive: false };
+function repPintarPoli() {
+  evRepDraw.clearLayers(); const p = EV.rep.poli; if (!p.length) return;
+  const c = EV.rep.color[EV.rep.actual] || '#111';
+  if (p.length > 1) L.polyline(p.length > 2 ? p.concat([p[0]]) : p, { ...repPane, color: c, weight: 3, dashArray: '6 4' }).addTo(evRepDraw);
+  for (const q of p) L.circleMarker(q, { ...repPane, radius: 5, color: '#fff', weight: 2, fillColor: c, fillOpacity: 1 }).addTo(evRepDraw);
+}
+function repPunto(ll) { EV.rep.poli.push([ll.lat, ll.lng]); repPintarPoli(); }
+function repCerrarZona() {
+  const R = EV.rep, n = repNombreActual(); if (!n) return;
+  if (R.poli.length < 3) { R.msg = 'Marca al menos 3 puntos para cerrar la zona.'; return repTabla(); }
+  const dentro = EVL.idsEnPoligono(EV.tramos, R.poli), duenos = repDuenos(), km = (ids) => ids.reduce((a, id) => a + ((EV.tramos.find((t) => t.id === id) || {}).long || 0), 0) / 1000;
+  if (!dentro.length) R.msg = 'Ningún tramo tiene su punto medio dentro de esa zona.';
+  else if ($('repQuitar').checked) {
+    const mios = dentro.filter((id) => duenos.get(id) === n);
+    R.personas[n] = R.personas[n].filter((id) => !mios.includes(id));
+    R.msg = `Zona: se quitaron ${mios.length} tramo(s) a ${n}.`;
+  } else {
+    const libres = dentro.filter((id) => !duenos.get(id)), ajenos = dentro.filter((id) => duenos.get(id) && duenos.get(id) !== n).length;
+    R.personas[n].push(...libres);
+    R.msg = `Zona: ${libres.length} tramo(s) (${fmt(km(libres), 1)} km) asignados a ${n}.` + (ajenos ? ` ${ajenos} ya eran de otra persona y se respetaron (usa «Elegir tramos» para pasarlos).` : '');
+  }
+  R.poli = []; evRepDraw.clearLayers(); repSave(); renderEval();
+}
+function repDibujar() {
+  evRepLayer.clearLayers();
+  if (!ADMIN || EV.paquete || document.querySelector('.panel').dataset.tab !== 'eval') return;
+  repReconciliar();
+  const duenos = repDuenos(), o = { interactive: false, renderer: canvas };
+  for (const t of EV.tramos) { const n = duenos.get(t.id); if (n && t.g && t.g.length > 1) L.polyline(t.g, { ...o, color: EV.rep.color[n] || '#888', weight: 11, opacity: 0.5 }).addTo(evRepLayer); }
+  repTabla();
+}
+function repTabla() {
+  if (!ADMIN) return;
+  const R = EV.rep, duenos = repDuenos(), cnt = {}, kms = {}; let libres = 0, kmLibres = 0;
+  for (const t of EV.tramos) { const n = duenos.get(t.id); if (n) { cnt[n] = (cnt[n] || 0) + 1; kms[n] = (kms[n] || 0) + t.long / 1000; } else { libres++; kmLibres += t.long / 1000; } }
+  const nombres = Object.keys(R.personas);
+  $('repTabla').innerHTML = nombres.map((n) => `<tr data-rep="${esc(n)}"${n === R.actual ? ' class="repact"' : ''}><td><span class="repsw" style="background:${R.color[n]}"></span>${esc(n)}</td><td class="num">${cnt[n] || 0}</td><td class="num">${fmt(kms[n] || 0, 1)}</td><td style="white-space:nowrap"><button type="button" data-repdl="${esc(n)}" title="Descargar el paquete de ${esc(n)}" aria-label="Descargar el paquete de ${esc(n)}">⬇</button> <button type="button" data-repdel="${esc(n)}" title="Quitar a ${esc(n)} del reparto" aria-label="Quitar a ${esc(n)} del reparto">✕</button></td></tr>`).join('')
+    + `<tr><td><span class="repsw" style="background:transparent;border:1px dashed var(--line)"></span>Sin asignar</td><td class="num">${libres}</td><td class="num">${fmt(kmLibres, 1)}</td><td></td></tr>`;
+  $('repNombres').innerHTML = nombres.map((n) => `<option value="${esc(n)}">`).join('');
+  $('repHint').textContent = R.msg || 'Escribe el nombre, elige «Elegir tramos» o «Dibujar zona» y asigna. Cada persona recibe un paquete con solo sus tramos.';
+}
+function repDescargar(nombre, silencioso) {
+  const R = EV.rep, ids = R.personas[nombre] || [];
+  if (!ids.length) { R.msg = `${nombre} no tiene tramos asignados.`; repTabla(); return false; }
+  let pq;
+  try { pq = EVL.crearPaquete({ tramos: EV.tramos, zona: EV.zona, titulo: EV.titulo, ciudad: EV.ciudad, criterios: EV.criterios, generado: EV.base }, nombre, ids); }
+  catch (e) { R.msg = 'No se pudo armar el paquete: ' + e.message; repTabla(); return false; }
+  const base = ((EV.item && EV.item.archivo) || 'evaluacion.js').split('?')[0].split('/').pop().replace(/\.js$/i, '');
+  download(`${base}__${repSlug(nombre)}.js`, EVL.aTexto(pq), 'text/javascript;charset=utf-8');
+  if (!silencioso) { R.msg = `Paquete de ${nombre} descargado: ${pq.tramos.length} tramos. Los cambios que hagas después a esos tramos no estarán en él.`; repTabla(); }
+  return true;
+}
+async function repDescargarTodos() {
+  const nombres = Object.keys(EV.rep.personas).filter((n) => EV.rep.personas[n].length); let k = 0;
+  for (const n of nombres) { if (repDescargar(n, true)) k++; await new Promise((r) => setTimeout(r, 400)); }
+  EV.rep.msg = k ? `Se descargaron ${k} paquete(s).` : 'No hay tramos asignados todavía.'; repTabla();
+}
+// Lee un archivo con «window.EVALUACION = {…};» (sin ejecutarlo).
+function evParsearArchivo(txt, nombre) {
+  const k = 'window.EVALUACION = ', i = txt.indexOf(k), j = txt.lastIndexOf(';');
+  if (i < 0 || j <= i) throw new Error(`«${nombre}» no tiene el formato de una evaluación.`);
+  return JSON.parse(txt.slice(i + k.length, j));
+}
+function repModoPaquete() {
+  const p = EV.paquete;
+  $('genBox').hidden = !ADMIN || !!p; $('repAsignar').hidden = !!p; $('repPaqInfo').hidden = !p;
+  if (p) $('repPaqInfo').textContent = `Paquete de ${p.evaluador}: ${p.ids.length} tramo(s) asignado(s). Evalúa, divide y elimina solo aquí. Al terminar pulsa «Descargar mi paquete» y entrégalo a quien administra la evaluación.`;
+  $('evalExport').textContent = p ? 'Descargar mi paquete (.js)' : 'Descargar evaluacion.js';
+}
+function repAplicarPaquete(pub, item) {
+  evPaq = { pub, item };
+  evAplicar(pub, item);
+  const o = [...$('evalSel').options].find((x) => x.value === 'paquete') || $('evalSel').appendChild(new Option('', 'paquete'));
+  o.textContent = 'Paquete de ' + pub.paquete.evaluador; $('evalSel').value = 'paquete';
+  cerrarFicha(); renderEval(); evIrACiudad();
+}
+function repReabrir() { if (evPaq) repAplicarPaquete(evPaq.pub, evPaq.item); }
+async function repAbrirPaquete(file) {
+  try {
+    const pub = evParsearArchivo(await file.text(), file.name);
+    if (!pub.paquete || !Array.isArray(pub.paquete.ids) || !Array.isArray(pub.tramos)) throw new Error(`«${file.name}» no es un paquete (le falta la marca «paquete»). Pídele a quien administra que lo descargue desde «Reparto entre personas evaluadoras».`);
+    if (EV.sinDescargar && !confirm('Hay tramos generados que aún no descargas; si abres el paquete se perderán. ¿Abrirlo de todos modos?')) { $('evalSel').value = EV.paquete ? 'paquete' : String(EVALS.indexOf(EV.item)); return; }
+    repAplicarPaquete(pub, { archivo: file.name, titulo: 'Paquete de ' + pub.paquete.evaluador, paquete: true });
+    EV.msg = `Paquete de ${pub.paquete.evaluador} abierto: ${pub.tramos.length} tramos.`; renderEval();
+  } catch (e) { $('evalAdmNote').textContent = 'No se pudo abrir el paquete: ' + e.message; }
+}
+async function repCombinar(files) {
+  const out = $('repOut'); out.textContent = '';
+  if (EV.paquete) { out.textContent = 'Combinar se hace desde el archivo base, no desde un paquete.'; return; }
+  try {
+    const pubs = [];
+    for (const f of files) pubs.push(evParsearArchivo(await f.text(), f.name));
+    const r = EVL.combinar({ tramos: EV.tramos, cortes: evTodosCortes(), eliminados: evTodosEliminados(), criterios: EV.criterios, generado: EV.base }, pubs);
+    const L1 = r.resumen.map((x) => `• ${x.evaluador}: ${x.entregados} de ${x.asignados} tramos entregados` + (x.noEntregados ? ` (${x.noEntregados} sin entregar se conservan)` : '') + `; ${x.divisiones} división(es), ${x.eliminados} eliminación(es).`);
+    const L2 = r.avisos.map((a) => (a.nivel === 'error' ? '✖ ' : '⚠ ') + a.texto);
+    out.textContent = ['Resultado de combinar:', ...L1, ...L2, `Quedarían ${r.tramos.length} tramos (antes ${EV.tramos.length}).`].join('\n');
+    if (!r.resumen.length) return;
+    if (!confirm(`¿Aplicar la combinación? Quedarían ${r.tramos.length} tramos${r.avisos.some((a) => a.nivel === 'error') ? ' (hay errores en el resumen: revísalos)' : ''}. Después tendrás que descargar evaluacion.js.`)) { out.textContent += '\nNo se aplicó nada.'; return; }
+    const gen = new Date().toISOString();
+    EV.tramos = r.tramos.map((t) => ({ ...t, datos: t.datos || {} })); EV.cortes = r.cortes; EV.eliminados = r.eliminados; EV.criterios = r.criterios;
+    EV.gen = gen; EV.base = gen; EV.edits = {}; EV.draftCortes = []; EV.draftElim = []; EV.draftRest = []; EV.descartados = 0; EV.sinDescargar = true;
+    evSave(); cerrarFicha();
+    EV.msg = 'Combinación aplicada. Descarga evaluacion.js para guardarla.'; renderEval();
+    out.textContent += '\n✔ Aplicado.';
+  } catch (e) { out.textContent = 'No se pudo combinar: ' + e.message; }
+}
+function repIniciarUI() {
+  $('repTramos').addEventListener('click', () => repIniciar('tramos'));
+  $('repZona').addEventListener('click', () => repIniciar('zona'));
+  $('repZonaOk').addEventListener('click', repCerrarZona);
+  $('repZonaBorrar').addEventListener('click', () => { EV.rep.poli = []; evRepDraw.clearLayers(); });
+  $('repTodos').addEventListener('click', repDescargarTodos);
+  $('repNombre').addEventListener('change', () => { EV.rep.actual = $('repNombre').value.trim(); repSave(); repTabla(); });
+  $('repTabla').addEventListener('click', (e) => {
+    const dl = e.target.closest('[data-repdl]'); if (dl) return repDescargar(dl.dataset.repdl);
+    const del = e.target.closest('[data-repdel]');
+    if (del) { const n = del.dataset.repdel; if (!confirm(`¿Quitar a ${n} del reparto? Sus ${EV.rep.personas[n].length} tramo(s) quedan sin asignar (no se borran).`)) return; delete EV.rep.personas[n]; delete EV.rep.color[n]; if (EV.rep.actual === n) { EV.rep.actual = ''; $('repNombre').value = ''; } repSave(); return renderEval(); }
+    const tr = e.target.closest('tr[data-rep]'); if (tr) { EV.rep.actual = tr.dataset.rep; $('repNombre').value = EV.rep.actual; repSave(); repTabla(); }
+  });
+  const sel = $('repArchivos'); let accion = null;
+  $('repAbrir').addEventListener('click', () => { accion = 'abrir'; sel.multiple = false; sel.click(); });
+  $('repCombinar').addEventListener('click', () => { accion = 'combinar'; sel.multiple = true; sel.click(); });
+  sel.addEventListener('change', () => { const fs = [...sel.files]; sel.value = ''; if (!fs.length) return; if (accion === 'abrir') repAbrirPaquete(fs[0]); else repCombinar(fs); });
+  map.on('click', (e) => { if (EV.rep.modo === 'zona') repPunto(e.latlng); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !EV.rep.modo) return;
+    if (EV.rep.modo === 'zona' && EV.rep.poli.length) { EV.rep.poli = []; evRepDraw.clearLayers(); } else { repModo(null); EV.rep.msg = ''; repTabla(); }
+  });
 }
 
 // ---- exportar la evaluación (botones de la pestaña «Evaluación») ----
@@ -2157,7 +2406,25 @@ function metActualizar() {
   metWin.poner(metWin.texto + (cr.length ? '\n\n## Criterios de esta evaluación' + (EV.titulo ? ' (' + EV.titulo + ')' : '') + '\n\nCriterios y particularidades que tomó la persona evaluadora en esta evaluación. La herramienta los permite, pero no son parte del manual ni aplican a otras evaluaciones.\n\n' + cr.map((x) => '- ' + x).join('\n') : ''));
 }
 crearVentana('red', CFG.ventanaRed || {}, { titulo: 'Red de ciclistas urbanos independientes de León (ReCUIL)', texto: 'Lorem ipsum dolor sit amet.' }, $('redLink'));
-{ const vv = CFG.ventanaVersion || {}; $('verLink').textContent = CFG.version || 'Versión 1.0.0';
+// Historial de versiones: se lee de versiones.js (la primera es la más reciente) y se arma como texto de la ventana; sin ese archivo, de config.js.
+function ventanaDeVersiones(lista) {
+  const vs = (Array.isArray(lista) ? lista : []).filter((v) => v && v.version);
+  if (!vs.length) return null;
+  const texto = vs.map((v) => {
+    const partes = [`## Versión ${v.version}${v.fecha ? ' · ' + v.fecha : ''}`];
+    if (v.resumen) partes.push(String(v.resumen));
+    for (const c of Array.isArray(v.cambios) ? v.cambios : []) {
+      const items = (c && Array.isArray(c.items) ? c.items : []).map((i) => '- ' + i).join('\n');
+      if (c && c.seccion) partes.push(`**${c.seccion}**`);
+      if (items) partes.push(items);
+    }
+    if (v.nota) partes.push(String(v.nota));
+    return partes.join('\n\n');
+  }).join('\n\n');
+  const nueva = vs[0];
+  return { etiqueta: 'Versión ' + nueva.version, titulo: 'Versión ' + nueva.version + (nueva.titulo ? ' · ' + nueva.titulo : ''), texto };
+}
+{ const vv = ventanaDeVersiones(window.VISOR_VERSIONES) || CFG.ventanaVersion || {}; $('verLink').textContent = vv.etiqueta || CFG.version || 'Versión 1.0.0';
   crearVentana('ver', vv, { titulo: 'Versión 1.0.0 · Cambios realizados', texto: 'Lorem ipsum dolor sit amet.' }, $('verLink')); }
 metWin = crearVentana('met', CFG.ventanaMetodologia || {}, { titulo: 'Metodología', texto: 'Lorem ipsum dolor sit amet.' }, $('metBtn')); metActualizar();
 // Pestañas del panel y botones de exportar de la pestaña «Evaluación» (hacen lo mismo que los de «Video mapeos»).
